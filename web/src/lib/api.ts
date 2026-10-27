@@ -194,6 +194,7 @@ export function getTransactions(params: {
   this_month?: boolean;
   person?: PersonScope;
   event_id?: number;
+  any_books?: boolean;
 }) {
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
@@ -201,6 +202,21 @@ export function getTransactions(params: {
     else if (v !== undefined && v !== null && v !== "") qs.set(k, String(v));
   }
   return req<TransactionsResult>(`/transactions?${qs}`);
+}
+
+/** Every matching transaction, following the cursor page by page. */
+export async function getAllTransactions(
+  params: Omit<Parameters<typeof getTransactions>[0], "cursor" | "offset" | "limit">,
+): Promise<TransactionsResult> {
+  const first = await getTransactions({ ...params, limit: 500 });
+  const transactions = [...first.transactions];
+  let cursor = first.next_cursor;
+  while (cursor) {
+    const page = await getTransactions({ ...params, limit: 500, cursor });
+    transactions.push(...page.transactions);
+    cursor = page.next_cursor;
+  }
+  return { ...first, transactions, has_more: false, next_cursor: null };
 }
 
 export const patchCategory = (

@@ -73,6 +73,11 @@ async def test_transactions_filter_by_event_spans_books(client, seeded):
     ids = {t["transaction_id"] for t in r["transactions"]}
     assert "biz-lunch" in ids and "unrelated" not in ids
     assert all(t["event_id"] == eid for t in r["transactions"])
+    # Tagging candidates can include business charges too.
+    personal = (await client.get("/transactions?start=2026-09-12&end=2026-09-16")).json()
+    both = (await client.get("/transactions?start=2026-09-12&end=2026-09-16&any_books=true")).json()
+    assert "biz-lunch" not in {t["transaction_id"] for t in personal["transactions"]}
+    assert "biz-lunch" in {t["transaction_id"] for t in both["transactions"]}
 
 
 async def test_tagging_moves_between_events_and_remove_only_own(client, seeded):
@@ -98,6 +103,7 @@ async def test_single_transaction_patch_and_delete_untags(client, seeded):
 async def test_validation(client, seeded):
     assert (await client.post("/events", json={**EVENT, "end_date": "2026-09-01"})).status_code == 422
     assert (await client.post("/events", json={**EVENT, "name": ""})).status_code == 422
+    assert (await client.post("/events", json={**EVENT, "name": "   "})).status_code == 422
     assert (await client.post("/events", json={**EVENT, "target_amount": 0})).status_code == 422
     eid = await _make(client, seeded, ())
     assert (await client.post(f"/events/{eid}/transactions", json={"add": ["ghost"]})).status_code == 404

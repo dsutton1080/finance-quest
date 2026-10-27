@@ -43,7 +43,8 @@ export default function TransactionDetail({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const field =
-    "w-full min-w-0 rounded-lg border border-slate-700 bg-slate-800 px-3 text-sm";
+    // 16px text: smaller inputs make iOS zoom the page on focus.
+    "w-full min-w-0 rounded-lg border border-slate-700 bg-slate-800 px-3 text-base";
   async function save(action: () => Promise<unknown>) {
     setBusy(true);
     setError("");

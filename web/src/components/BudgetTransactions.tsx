@@ -6,7 +6,7 @@ import {
   Budget,
   fmtUsd,
   getCategories,
-  getTransactions,
+  getAllTransactions,
   PersonScope,
   Transaction,
 } from "../lib/api";
@@ -43,12 +43,11 @@ export default function BudgetTransactions({
   const report = useReport(
     `${budget.category}:${month}:${view}:${revision}`,
     () =>
-      getTransactions({
+      getAllTransactions({
         category: budget.category,
         start,
         end,
         person: view,
-        limit: 500,
       }),
   );
   const categories = useReport(String(view), () => getCategories(view));
@@ -124,11 +123,6 @@ export default function BudgetTransactions({
             "Not counted",
             other,
             "In this category but treated as a transfer, income or payment.",
-          )}
-          {report.data.has_more && (
-            <p className="mt-3 text-xs text-slate-400">
-              Showing the first 500 transactions.
-            </p>
           )}
         </>
       )}

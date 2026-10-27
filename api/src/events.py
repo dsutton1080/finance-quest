@@ -8,7 +8,7 @@ tagged transactions, so a reimbursement tagged to the event nets its cost.
 from datetime import date as Date
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from . import db
 from .event_totals import category_rules as _rules, summarize, tagged as _tagged
@@ -24,6 +24,11 @@ class EventPut(BaseModel):
     start_date: Date
     end_date: Date
     target_amount: float | None = Field(default=None, gt=0, le=1e9)
+
+    @field_validator('name', 'emoji', mode='before')
+    @classmethod
+    def trimmed(cls, v):
+        return v.strip() if isinstance(v, str) else v
 
     @model_validator(mode='after')
     def ordered(self):

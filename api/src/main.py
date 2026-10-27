@@ -265,6 +265,7 @@ async def transactions(
     person: int | None = None,
     books: Books = "personal",
     event_id: int | None = None,
+    any_books: bool = False,
 ):
     settings = get_settings()
     clauses, params = ["a.hidden = 0"], []
@@ -315,7 +316,7 @@ async def transactions(
         d = book_rules.annotate(dict(r), merchant_rules)
         d["flow"] = flow_map.get(d["transaction_id"])
         # Events span both books: a business expense on a trip still counts.
-        if event_id is None and not book_rules.in_books(d, books):
+        if event_id is None and not any_books and not book_rules.in_books(d, books):
             continue
         merchant_key = normalize_merchant(d.get("merchant_name") or d.get("name"))
         cat, provenance = effective_category(

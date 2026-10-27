@@ -17,7 +17,7 @@ import {
   getCategories,
   getEvent,
   getEvents,
-  getTransactions,
+  getAllTransactions,
   tagEventTransactions,
   Transaction,
 } from "../lib/api";
@@ -33,7 +33,7 @@ export default function EventDetail() {
   const reload = () => setRevision((n) => n + 1);
   const event = useReport(`event:${id}:${revision}`, () => getEvent(id));
   const txns = useReport(`event-txns:${id}:${revision}`, () =>
-    getTransactions({ event_id: id, limit: 500 }),
+    getAllTransactions({ event_id: id }),
   );
   const categories = useReport("categories", () => getCategories(null));
   const [detail, setDetail] = useState<Transaction | null>(null);
@@ -298,7 +298,9 @@ function DeleteEvent({ e, onDeleted }: { e: EventSummary; onDeleted: () => void 
 /** Movement that can belong to a trip: purchases, refunds and paybacks —
  *  not card payments or transfers between your own accounts. */
 const taggable = (t: Transaction) =>
-  t.flow !== "internal" && t.display_label !== "Card payment";
+  t.flow !== "internal" &&
+  !t.flow?.startsWith("owner_") &&
+  t.display_label !== "Card payment";
 
 /** Checklist of everything dated within the event (optionally the 30 days
  *  before, for flights and hotels booked ahead). Travel is pre-checked. */
@@ -316,7 +318,7 @@ function AddTransactions({
   const [query, setQuery] = useState("");
   const start = early ? addDays(e.start_date, -30) : e.start_date;
   const report = useReport(`tag:${e.id}:${start}`, () =>
-    getTransactions({ start, end: e.end_date, limit: 500 }),
+    getAllTransactions({ start, end: e.end_date, any_books: true }),
   );
   const others = useReport("events", () => getEvents());
   const otherName = (id: number) =>

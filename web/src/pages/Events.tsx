@@ -140,8 +140,17 @@ export function EventForm({
   extra?: React.ReactNode;
 }) {
   const today = householdDay();
-  const [draft, setDraft] = useState<EventDraft>(
-    initial ?? { name: "", emoji: "", start_date: today, end_date: today, target_amount: null },
+  // Copy only the editable fields: the API rejects summary fields like `net`.
+  const [draft, setDraft] = useState<EventDraft>(() =>
+    initial
+      ? {
+          name: initial.name,
+          emoji: initial.emoji,
+          start_date: initial.start_date,
+          end_date: initial.end_date,
+          target_amount: initial.target_amount,
+        }
+      : { name: "", emoji: "", start_date: today, end_date: today, target_amount: null },
   );
   const [target, setTarget] = useState(
     initial?.target_amount ? String(initial.target_amount) : "",
