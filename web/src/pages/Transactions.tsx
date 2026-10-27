@@ -1,0 +1,587 @@
+import { displayName } from "../lib/display";
+import { useBalanceVisibility } from "../lib/useBalanceVisibility";
+import TransactionRow, { Amount } from "../components/TransactionRow";
+import { householdDay, dayLabel } from "../lib/dates";
+import { EmptyState, usePageError } from "../components/PageState";
+import { useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  BUSINESS,
+  Account,
+  Category,
+  fmtUsd,
+  getAccounts,
+  getCategories,
+  getTransactions,
+  liveGuard,
+  Transaction,
+  TransactionsResult,
+} from "../lib/api";
+import { Spinner } from "../components/Card";
+import BusinessPicker from "../components/BusinessPicker";
+import CategoryPicker from "../components/CategoryPicker";
+import TransactionDetail from "../components/TransactionDetail";
+import Sheet from "../components/Sheet";
+import { Owner, usePeople } from "../lib/people";
+
+const PAGE = 50;
+export default function Transactions() {
+  useBalanceVisibility();
+  const reportError = usePageError();
+  const { view, setView } = usePeople();
+  const [params] = useSearchParams();
+  useEffect(() => {
+    if (params.has("person") || params.has("books"))
+      setView(
+        params.get("books") === "business"
+          ? BUSINESS
+          : Number(params.get("person")) || null,
+      );
+  }, [params, setView]);
+  const [accounts, setAccounts] = useState<Account[]>([]),
+    [categories, setCategories] = useState<Category[]>([]);
+  const [detail, setDetail] = useState<Transaction | null>(null),
+    [editing, setEditing] = useState<Transaction | null>(null),
+    [businessEditing, setBusinessEditing] = useState<Transaction | null>(null);
+  const [search, setSearch] = useState(params.get("search") ?? ""),
+    [accountId, setAccountId] = useState(""),
+    [category, setCategory] = useState(params.get("category") ?? "");
+  const [start, setStart] = useState(params.get("start") ?? ""),
+    [end, setEnd] = useState(params.get("end") ?? "");
+  const [groupedCategories, setGroupedCategories] = useState(
+      params.get("categories") ?? "",
+    ),
+    [flows, setFlows] = useState(params.get("flows") ?? "");
+  const [pending, setPending] = useState(false),
+    [income, setIncome] = useState(false),
+    [uncategorized, setUncategorized] = useState(false),
+    [month, setMonth] = useState(false);
+  const [showFilters, setShowFilters] = useState(false),
+    [revision, setRevision] = useState(0),
+    [page, setPage] = useState(0);
+  const [mobile, setMobile] = useState(
+    () => window.matchMedia("(max-width: 639px)").matches,
+  );
+  useEffect(() => {
+    const q = window.matchMedia("(max-width: 639px)");
+    const change = () => {
+      setMobile(q.matches);
+      setPage(0);
+    };
+    q.addEventListener("change", change);
+    return () => q.removeEventListener("change", change);
+  }, []);
+  useEffect(() => {
+    setCategory(params.get("category") ?? "");
+    setGroupedCategories(params.get("categories") ?? "");
+    setFlows(params.get("flows") ?? "");
+    setStart(params.get("start") ?? "");
+    setEnd(params.get("end") ?? "");
+    setPage(0);
+  }, [params]);
+  useEffect(() => {
+    setAccountId("");
+    setPage(0);
+    setDetail(null);
+    setEditing(null);
+    setBusinessEditing(null);
+    const g = liveGuard();
+    getAccounts(view)
+      .then(g.ok((r) => setAccounts(r.accounts)))
+      .catch(g.ok(reportError));
+    getCategories(view)
+      .then(g.ok((r) => setCategories(r.categories)))
+      .catch(g.ok(reportError));
+    return g.stop;
+  }, [view, reportError]);
+  useEffect(() => {
+    const node = document.querySelector(".txn-tools");
+    if (!node) return;
+    const observer = new ResizeObserver(() =>
+      document.documentElement.style.setProperty(
+        "--txn-tools-height",
+        `${node.getBoundingClientRect().height}px`,
+      ),
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const today = householdDay();
+  const query = useMemo(
+    () => ({
+      search,
+      account_id: accountId,
+      category,
+      categories: groupedCategories,
+      flows,
+      income: income || undefined,
+      this_month: month || undefined,
+      start,
+      end,
+      pending: pending ? true : undefined,
+      uncategorized: uncategorized || undefined,
+      person: view,
+      limit: PAGE,
+    }),
+    [
+      search,
+      accountId,
+      category,
+      groupedCategories,
+      flows,
+      income,
+      start,
+      end,
+      month,
+      pending,
+      uncategorized,
+      view,
+      today,
+    ],
+  );
+  const key = JSON.stringify([query, mobile, revision, page]);
+  const [result, setResult] = useState<{
+    key: string;
+    data: TransactionsResult;
+  } | null>(null);
+  const current = result?.key === key ? result.data : null;
+  const generation = useRef(0),
+    busy = useRef(false),
+    sentinel = useRef<HTMLDivElement>(null),
+    [loadingMore, setLoadingMore] = useState(false);
+  useEffect(() => {
+    const g = liveGuard();
+    const gen = ++generation.current;
+    busy.current = true;
+    setLoadingMore(false);
+    getTransactions({ ...query, offset: mobile ? 0 : page * PAGE })
+      .then(
+        g.ok((data) => {
+          if (generation.current === gen) {
+            setResult({ key, data });
+            busy.current = false;
+          }
+        }),
+      )
+      .catch(g.ok(reportError));
+    return () => {
+      g.stop();
+      generation.current++;
+    };
+  }, [key, query, mobile, page, reportError]);
+  const loadMore = useCallback(async () => {
+    if (!mobile || !current?.next_cursor || busy.current) return;
+    busy.current = true;
+    setLoadingMore(true);
+    const gen = generation.current;
+    try {
+      const next = await getTransactions({
+        ...query,
+        cursor: current.next_cursor,
+      });
+      if (gen !== generation.current) return;
+      setResult((prev) => {
+        if (prev?.key !== key) return prev;
+        const seen = new Set(
+          prev.data.transactions.map((t) => t.transaction_id),
+        );
+        return {
+          key,
+          data: {
+            ...next,
+            transactions: [
+              ...prev.data.transactions,
+              ...next.transactions.filter((t) => !seen.has(t.transaction_id)),
+            ],
+          },
+        };
+      });
+    } catch (e) {
+      if (gen === generation.current) reportError(e);
+    } finally {
+      if (gen === generation.current) {
+        busy.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, [mobile, current, query, key, reportError]);
+  useEffect(() => {
+    const node = sentinel.current;
+    if (!mobile || !node || !current?.has_more) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) void loadMore();
+      },
+      { rootMargin: "200px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [mobile, current, loadMore]);
+  const together = view === null || view === BUSINESS;
+  const groups = useMemo(() => {
+    const grouped = new Map<string, Transaction[]>();
+    for (const t of current?.transactions ?? []) {
+      if (!grouped.has(t.date)) grouped.set(t.date, []);
+      grouped.get(t.date)!.push(t);
+    }
+    return [...grouped];
+  }, [current]);
+  const activeFilters = [
+    accountId,
+    category || groupedCategories,
+    start,
+    end,
+    flows,
+  ].filter(Boolean).length;
+  const field =
+    "w-full min-w-0 rounded-lg border border-slate-700 bg-slate-800 px-2 text-sm";
+  const resetPage = () => setPage(0);
+  const filters = (
+    <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <label className="min-w-0 text-xs text-slate-400">
+        Account
+        <select
+          aria-label="Account"
+          value={accountId}
+          onChange={(e) => {
+            setAccountId(e.target.value);
+            resetPage();
+          }}
+          className={`${field} mt-1`}
+        >
+          <option value="">All accounts</option>
+          {accounts.map((a) => (
+            <option key={a.account_id} value={a.account_id}>
+              {displayName(a.institution_name)} · {displayName(a.name)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="min-w-0 text-xs text-slate-400">
+        Category
+        <select
+          aria-label="Category"
+          value={category}
+          onChange={(e) => {
+            setCategory(e.target.value);
+            setGroupedCategories("");
+            resetPage();
+          }}
+          className={`${field} mt-1`}
+        >
+          <option value="">All categories</option>
+          {categories.map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="min-w-0 text-xs text-slate-400">
+        From
+        <input
+          type="date"
+          value={start}
+          onChange={(e) => {
+            setStart(e.target.value);
+            resetPage();
+          }}
+          className={`${field} mt-1`}
+        />
+      </label>
+      <label className="min-w-0 text-xs text-slate-400">
+        To
+        <input
+          type="date"
+          value={end}
+          onChange={(e) => {
+            setEnd(e.target.value);
+            resetPage();
+          }}
+          className={`${field} mt-1`}
+        />
+      </label>
+      {(flows || groupedCategories) && (
+        <div className="text-xs text-slate-400 sm:col-span-2">
+          From Money flow · {flows.replaceAll("_", " ")}
+          <button
+            className="ml-2 text-emerald-300 underline"
+            onClick={() => {
+              setFlows("");
+              setGroupedCategories("");
+              resetPage();
+            }}
+          >
+            Clear flow filter
+          </button>
+        </div>
+      )}
+      <button
+        className="rounded-lg bg-slate-800 px-3 text-sm"
+        onClick={() => {
+          setAccountId("");
+          setCategory("");
+          setGroupedCategories("");
+          setFlows("");
+          setStart("");
+          setEnd("");
+          setMonth(false);
+          setPending(false);
+          setIncome(false);
+          setUncategorized(false);
+          resetPage();
+        }}
+      >
+        Clear filters
+      </button>
+    </div>
+  );
+  const saved = () => {
+    setDetail(null);
+    setEditing(null);
+    setBusinessEditing(null);
+    setPage(0);
+    setRevision((n) => n + 1);
+  };
+  return (
+    <div className="txn-page sm:space-y-4">
+      <section
+        aria-label="Transaction search and filters"
+        className="txn-tools rounded-xl border border-slate-800 bg-slate-900 p-4"
+      >
+        <div className="flex gap-2">
+          <input
+            type="search"
+            placeholder="Search merchant…"
+            aria-label="Search merchant"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              resetPage();
+            }}
+            className={`${field} flex-1`}
+          />
+          <button
+            aria-haspopup="dialog"
+            aria-expanded={showFilters}
+            onClick={() => setShowFilters(true)}
+            className="shrink-0 rounded-lg bg-slate-800 px-3 text-sm sm:hidden"
+          >
+            Filters{activeFilters ? ` (${activeFilters})` : ""}
+          </button>
+        </div>
+        <div
+          aria-label="Quick filters"
+          className="txn-quick mt-2 flex gap-2 overflow-x-auto pb-1"
+        >
+          {(
+            [
+              ["This month", month, setMonth],
+              ["Pending", pending, setPending],
+              ["Income", income, setIncome],
+              ["Uncategorized", uncategorized, setUncategorized],
+            ] as const
+          ).map(([label, active, set]) => (
+            <button
+              key={label}
+              aria-pressed={active}
+              onClick={() => {
+                set(!active);
+                resetPage();
+              }}
+              className={`shrink-0 rounded-full border px-3 text-xs ${active ? "border-emerald-300 bg-emerald-500/15 text-emerald-200" : "border-slate-700 text-slate-300"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <p aria-live="polite" className="mt-1 text-xs leading-5 text-slate-300">
+          {current
+            ? `${current.summary.count.toLocaleString()} transactions · ${fmtUsd(current.summary.spent)} spent · ${fmtUsd(current.summary.income)} in`
+            : "Loading transactions…"}
+        </p>
+        <p className="text-[10px] leading-4 text-slate-400">
+          Settled totals · net of refunds · excludes transfers
+          {current?.summary.pending_count
+            ? ` · ${current.summary.pending_count} pending`
+            : ""}
+        </p>
+        <div className="mt-3 hidden sm:block">{filters}</div>
+      </section>
+      <section
+        aria-label="Transactions"
+        className="txn-list rounded-xl border border-slate-800 bg-slate-900 p-4"
+      >
+        {!current ? (
+          <Spinner />
+        ) : current.transactions.length === 0 ? (
+          <EmptyState>No matching transactions.</EmptyState>
+        ) : (
+          <>
+            <div className="sm:hidden">
+              {groups.map(([day, txns]) => (
+                <section key={day} aria-label={dayLabel(day)}>
+                  <div className="txn-day sticky z-[2] flex items-center justify-between gap-2 border-y border-slate-800 bg-slate-950 px-4 py-2 text-xs">
+                    <h2 className="font-semibold">{dayLabel(day)}</h2>
+                    <span
+                      title="Net account movement; settled only"
+                      className="text-slate-400 tabular-nums"
+                    >
+                      {(current.days[day] ?? 0) > 0
+                        ? "+"
+                        : (current.days[day] ?? 0) < 0
+                          ? "−"
+                          : ""}
+                      {fmtUsd(Math.abs(current.days[day] ?? 0))} net
+                    </span>
+                  </div>
+                  <ul className="divide-y divide-slate-800/60">
+                    {txns.map((t) => (
+                      <li key={t.transaction_id} className="px-4 py-1">
+                        <TransactionRow t={t} together={together} onClick={() => setDetail(t)} />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+            <div className="hidden overflow-x-auto sm:block">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-slate-400">
+                    <th className="py-2">Date</th>
+                    <th>Merchant</th>
+                    <th>Account</th>
+                    {together && <th>Owner</th>}
+                    <th>Category</th>
+                    <th className="text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {current.transactions.map((t) => (
+                    <tr key={t.transaction_id}>
+                      <td className="whitespace-nowrap py-2 pr-2 text-slate-400">
+                        {t.date}
+                      </td>
+                      <td className="max-w-[16rem] truncate pr-2">
+                        <button
+                          className="max-w-full truncate text-left"
+                          onClick={() => setDetail(t)}
+                        >
+                          {displayName(t.merchant_name || t.name)}
+                        </button>
+                        {Boolean(t.pending) && (
+                          <span className="block text-xs text-amber-200">
+                            Pending
+                          </span>
+                        )}
+                      </td>
+                      <td className="text-slate-400">
+                        {displayName(t.account_name)}
+                        {t.mask ? ` ····${t.mask}` : ""}
+                      </td>
+                      {together && (
+                        <td>
+                          <Owner id={t.person_id} />
+                        </td>
+                      )}
+                      <td>
+                        <button
+                          onClick={() => setBusinessEditing(t)}
+                          className="rounded-full bg-slate-800 px-2 text-xs"
+                        >
+                          {t.effective_business ? "Business" : "Personal"}
+                        </button>
+                        <button
+                          onClick={() => setEditing(t)}
+                          title={`Category source: ${t.category_provenance}`}
+                          className="rounded-full px-2 text-xs text-slate-300"
+                        >
+                          {t.display_label}
+                        </button>
+                      </td>
+                      <td className="text-right">
+                        <Amount t={t} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+        {mobile && current && (
+          <div
+            ref={sentinel}
+            className="px-4 py-3 text-center text-xs text-slate-400"
+          >
+            {loadingMore ? (
+              <span role="status">Loading more…</span>
+            ) : current.has_more ? (
+              <button
+                onClick={() => void loadMore()}
+                className="rounded-lg bg-slate-800 px-4"
+              >
+                Load more
+              </button>
+            ) : current.transactions.length > 0 ? (
+              "All transactions loaded"
+            ) : (
+              ""
+            )}
+          </div>
+        )}
+        <div className="mt-3 hidden justify-between text-sm sm:flex">
+          <button
+            disabled={page === 0 || !current}
+            onClick={() => setPage((p) => p - 1)}
+            className="rounded-lg px-3 text-slate-300 disabled:opacity-40"
+          >
+            ← Newer
+          </button>
+          <button
+            disabled={!current?.has_more}
+            onClick={() => setPage((p) => p + 1)}
+            className="rounded-lg px-3 text-slate-300 disabled:opacity-40"
+          >
+            Older →
+          </button>
+        </div>
+      </section>
+      {mobile && showFilters && (
+        <Sheet title="Filters" onClose={() => setShowFilters(false)}>
+          {filters}
+          <button
+            className="mt-4 w-full rounded-lg bg-emerald-700 px-4"
+            onClick={() => setShowFilters(false)}
+          >
+            Show results
+          </button>
+        </Sheet>
+      )}
+      {detail && (
+        <TransactionDetail
+          key={detail.transaction_id}
+          txn={detail}
+          categories={categories}
+          onClose={() => setDetail(null)}
+          onSaved={saved}
+        />
+      )}
+      {editing && (
+        <CategoryPicker
+          txn={editing}
+          onClose={() => setEditing(null)}
+          onSaved={saved}
+        />
+      )}
+      {businessEditing && (
+        <BusinessPicker
+          txn={businessEditing}
+          onClose={() => setBusinessEditing(null)}
+          onSaved={saved}
+        />
+      )}
+    </div>
+  );
+}

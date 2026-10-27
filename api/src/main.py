@@ -1,0 +1,867 @@
+from __future__ import annotations
+
+import json
+import csv
+import io
+import logging
+import sqlite3
+from contextlib import asynccontextmanager
+from datetime import date
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.gzip import GZipMiddleware
+
+from . import recurring, books as book_rules
+from .merchants import display_name
+from .books import Books
+from . import chat, db, networth
+from .categorize import PFC_PRIMARY, UNCATEGORIZED, effective_category, is_valid_category, normalize_merchant
+from .config import Settings, get_settings
+from .models import BusinessPatch, BusinessLabelPut, BudgetPut, CategoryPatch, ChatRequest, LinkExchangeRequest, LinkTokenRequest, OwnerPatch, PersonPut
+from .plaid_client import PlaidClient, PlaidError
+from .sync import sync_item
+
+logger = logging.getLogger("finance-quest")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    db.init_db(settings.db_path)
+    logger.info("DB ready at %s (plaid env: %s)", settings.db_path, settings.plaid_env)
+    yield
+
+
+app = FastAPI(title="Finance Quest", version="0.1.0", lifespan=lifespan)
+
+
+class APIGZipMiddleware(GZipMiddleware):
+    async def __call__(self, scope, receive, send):
+        # Chat is SSE on the API port. Bypass compression entirely so streaming
+        # stays unbuffered, including with older supported Starlette releases.
+        if scope['type'] == 'http' and scope['path'] == '/chat':
+            await self.app(scope, receive, send)
+        else:
+            await super().__call__(scope, receive, send)
+
+
+app.add_middleware(APIGZipMiddleware, minimum_size=512, compresslevel=6)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _person(settings: Settings, person: int | None) -> int | None:
+    """`person` query param: a people.id, or omitted for everyone (Together)."""
+    if person is not None and not db.person_exists(settings.db_path, person):
+        raise HTTPException(404, f"unknown person {person}")
+    return person
+
+
+def _plaid(settings: Settings) -> PlaidClient:
+    return PlaidClient(
+        settings.plaid_base_url,
+        settings.plaid_client_id,
+        settings.active_secret,
+        timeout=settings.plaid_timeout_seconds,
+    )
+
+
+# ---------- health ----------
+
+@app.get("/health")
+async def health():
+    settings = get_settings()
+    items = [dict(i) for i in db.get_items(settings.db_path)]
+    with db.connect(settings.db_path) as conn:
+        sync_rows = {r["item_id"]: dict(r) for r in conn.execute("SELECT * FROM sync_state")}
+    return {
+        "status": "ok" if all(i["status"] == "ok" for i in items) else "degraded",
+        "plaid_env": settings.plaid_env,
+        "items": [
+            {
+                "item_id": i["item_id"],
+                "institution": i["institution_name"],
+                "status": i["status"],
+                "error_code": i["error_code"],
+                "last_sync_at": (sync_rows.get(i["item_id"]) or {}).get("last_sync_at"),
+            }
+            for i in items
+        ],
+    }
+
+
+# ---------- Link flow ----------
+
+@app.post("/link/token")
+async def create_link_token(req: LinkTokenRequest):
+    settings = get_settings()
+    access_token = None
+    if req.item_id:
+        item = db.get_item(settings.db_path, req.item_id)
+        if not item:
+            raise HTTPException(404, f"unknown item {req.item_id}")
+        access_token = item["access_token"]
+    elif settings.plaid_env == "production" and not settings.allow_production_link:
+        # Trial-plan Items are permanent; require an explicit opt-in.
+        raise HTTPException(403, "production Link disabled; set ALLOW_PRODUCTION_LINK=1 to connect a new institution")
+
+    async with _plaid(settings) as pc:
+        try:
+            resp = await pc.create_link_token(access_token=access_token)
+        except PlaidError as e:
+            raise HTTPException(502, str(e))
+    return {"link_token": resp["link_token"], "update_mode": access_token is not None}
+
+
+@app.post("/link/exchange")
+async def exchange(req: LinkExchangeRequest):
+    settings = get_settings()
+    _person(settings, req.person_id)
+    async with _plaid(settings) as pc:
+        try:
+            ex = await pc.exchange_public_token(req.public_token)
+            access_token, item_id = ex["access_token"], ex["item_id"]
+
+            item_resp = await pc.get_item(access_token)
+            institution_id = (item_resp.get("item") or {}).get("institution_id")
+            institution_name = None
+            if institution_id:
+                try:
+                    inst = await pc.get_institution(institution_id)
+                    institution_name = (inst.get("institution") or {}).get("name")
+                except PlaidError:
+                    pass
+
+            db.insert_item(
+                settings.db_path,
+                item_id=item_id,
+                access_token=access_token,
+                institution_id=institution_id,
+                institution_name=institution_name,
+                environment=settings.plaid_env,
+                person_id=req.person_id,
+            )
+
+            accounts = (await pc.get_accounts(access_token)).get("accounts", [])
+            for acct in accounts:
+                db.upsert_account(settings.db_path, item_id, acct)
+
+            item = dict(db.get_item(settings.db_path, item_id))
+            sync_result = await sync_item(pc, settings.db_path, item)
+        except PlaidError as e:
+            raise HTTPException(502, str(e))
+
+    return {
+        "item_id": item_id,
+        "institution_name": institution_name,
+        "accounts": len(accounts),
+        "initial_sync": sync_result,
+    }
+
+
+# ---------- sync / balances / snapshots ----------
+
+@app.post("/sync")
+async def sync_all(item_id: str | None = None):
+    settings = get_settings()
+    items = [dict(i) for i in db.get_items(settings.db_path)]
+    if item_id:
+        items = [i for i in items if i["item_id"] == item_id]
+        if not items:
+            raise HTTPException(404, f"unknown item {item_id}")
+    if not items:
+        return {"results": [], "note": "no items connected"}
+
+    results = []
+    async with _plaid(settings) as pc:
+        for item in items:
+            results.append(await sync_item(pc, settings.db_path, item))
+    return {"results": results}
+
+
+@app.post("/refresh/balances")
+async def refresh_balances():
+    settings = get_settings()
+    results = []
+    async with _plaid(settings) as pc:
+        for item in db.get_items(settings.db_path):
+            try:
+                accounts = (await pc.get_balances(item["access_token"])).get("accounts", [])
+                for acct in accounts:
+                    db.upsert_account(settings.db_path, item["item_id"], acct)
+                results.append({"item_id": item["item_id"], "accounts": len(accounts), "status": "ok"})
+            except PlaidError as e:
+                if e.error_code == "ITEM_LOGIN_REQUIRED":
+                    db.set_item_status(settings.db_path, item["item_id"], "login_required", e.error_code)
+                results.append({"item_id": item["item_id"], "status": f"error:{e.error_code}"})
+    return {"results": results}
+
+
+@app.post("/snapshot")
+async def snapshot():
+    settings = get_settings()
+    today = date.today().isoformat()
+    refreshed = await refresh_balances()
+    count = 0
+    for acct in db.get_accounts(settings.db_path):
+        db.upsert_snapshot(
+            settings.db_path,
+            account_id=acct["account_id"],
+            snapshot_date=today,
+            current_balance=acct["current_balance"],
+            available_balance=acct["available_balance"],
+            credit_limit=acct["credit_limit"],
+            currency=acct["currency"] or "USD",
+        )
+        count += 1
+    return {"snapshot_date": today, "accounts": count, "refresh": refreshed["results"]}
+
+
+# ---------- accounts / transactions ----------
+
+@app.get("/accounts")
+async def accounts(person: int | None = None, books: Books = "personal", include_all: bool = False):
+    settings = get_settings()
+    person = _person(settings, person)
+    rows = db.get_accounts(settings.db_path, person_id=None if books == "business" or include_all else person)
+    return {"accounts": [dict(a) for a in rows if include_all or bool(a["is_business"]) == (books == "business")]}
+
+
+@app.patch("/accounts/{account_id}/owner")
+async def set_account_owner(account_id: str, body: OwnerPatch):
+    settings = get_settings()
+    _person(settings, body.person_id)
+    with db.connect(settings.db_path) as conn:
+        cur = conn.execute("UPDATE accounts SET person_id = ? WHERE account_id = ?", (body.person_id, account_id))
+        conn.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(404, "unknown account")
+    return {"account_id": account_id, "person_id": body.person_id}
+
+
+@app.get("/transactions")
+async def transactions(
+    start: str | None = None,
+    end: str | None = None,
+    account_id: str | None = None,
+    category: str | None = None,
+    categories: str | None = None,
+    flows: str | None = None,
+    search: str | None = None,
+    pending: bool | None = None,
+    uncategorized: bool = False,
+    income: bool = False,
+    this_month: bool = False,
+    cursor: str | None = None,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    person: int | None = None,
+    books: Books = "personal",
+    event_id: int | None = None,
+):
+    settings = get_settings()
+    clauses, params = ["a.hidden = 0"], []
+    if event_id is not None:
+        clauses.append("t.event_id = ?"); params.append(event_id)
+    if _person(settings, person) is not None and books == "personal":
+        clauses.append("a.person_id = ?"); params.append(person)
+    if this_month:
+        today = db.local_today()
+        clauses.extend(["t.date >= ?", "t.date <= ?"])
+        params.extend([today.replace(day=1).isoformat(), today.isoformat()])
+    if start:
+        clauses.append("t.date >= ?"); params.append(start)
+    if end:
+        clauses.append("t.date <= ?"); params.append(end)
+    if account_id:
+        clauses.append("t.account_id = ?"); params.append(account_id)
+    if search:
+        clauses.append("(t.name LIKE ? OR t.merchant_name LIKE ?)")
+        params.extend([f"%{search}%", f"%{search}%"])
+    if pending is not None:
+        clauses.append("t.pending = ?"); params.append(int(pending))
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+
+    with db.connect(settings.db_path) as conn:
+        rows = conn.execute(
+            f"""SELECT t.*, a.name AS account_name, a.mask, a.person_id, a.is_business, a.type AS acct_kind
+                FROM transactions t JOIN accounts a ON a.account_id = t.account_id
+                {where} ORDER BY t.date DESC, t.transaction_id""",
+            params,
+        ).fetchall()
+        rules = {r["merchant_normalized"]: r["category"]
+                 for r in conn.execute("SELECT * FROM category_overrides")}
+        merchant_rules = book_rules.rules(conn)
+        data, cfg = _finance_data()
+        _date_range(start, end)
+        all_txns = data._load_txns(conn)
+        data.classify(all_txns, cfg)
+        flow_map = {t["transaction_id"]: t["flow"] for t in all_txns}
+        # Retain owner-flow annotations for excluded legs; single-person peer
+        # transfers otherwise follow the same classification as agent reports.
+        if person is not None and books == "personal":
+            flow_map.update({t["transaction_id"]: t["flow"] for t in
+                             data.load_classified(conn, cfg, person_id=person, books=books)})
+
+    out = []
+    for r in rows:
+        d = book_rules.annotate(dict(r), merchant_rules)
+        d["flow"] = flow_map.get(d["transaction_id"])
+        # Events span both books: a business expense on a trip still counts.
+        if event_id is None and not book_rules.in_books(d, books):
+            continue
+        merchant_key = normalize_merchant(d.get("merchant_name") or d.get("name"))
+        cat, provenance = effective_category(
+            d.get("category_override"), rules.get(merchant_key), d.get("pfc_primary")
+        )
+        d["effective_category"] = cat
+        d["category_provenance"] = provenance
+        d["category_label"] = PFC_PRIMARY.get(cat, cat.replace("_", " ").title())
+        if d["pending"]:
+            # Provisional singleton classification must never change settled
+            # transfer associations or contribute to the Flow-compatible totals.
+            provisional = {**d, "category": cat}
+            data.classify([provisional], cfg)
+            d["flow"] = provisional["flow"]
+        label = {
+            "income": "Income", "card_payment_unlinked": "Card payment", "internal": "Transfer",
+            "external_transfer_out": "Transfer", "other_inflow": "Unclassified inflow",
+            "owner_draw": "Owner draw", "owner_contribution": "Owner contribution",
+            "investment": "Investment",
+        }.get(d["flow"], d["category_label"])
+        if d["flow"] == "internal" and (
+            d.get("pfc_detailed") == data.CARD_PAYMENT
+            or data._incoming_card_payment({**d, "category": cat})
+        ):
+            label = "Card payment"
+        d["display_label"] = label
+        d["display_name"] = display_name(d.get("merchant_name") or d.get("name"))
+        out.append(d)
+
+    # Category filtering happens after resolution so overrides are honored.
+    if category:
+        out = [d for d in out if d["effective_category"] == category]
+    if categories:
+        out = [d for d in out if d["effective_category"] in categories.split(",")]
+    if flows:
+        out = [d for d in out if (not d["pending"] or pending is True) and d["flow"] in flows.split(",")]
+    if income:
+        out = [d for d in out if d["flow"] == "income"]
+    if uncategorized:
+        out = [d for d in out if d["effective_category"] == UNCATEGORIZED]
+    # Whole filtered set, before pagination. Integer cents match money_flow;
+    # refunds net spending, unlinked card payments count as spending, and
+    # transfers/equity/investments/unclassified deposits never become income.
+    cents = lambda value: int(round(value * 100))
+    settled = [d for d in out if not d["pending"] and d["flow"] is not None]
+    summary = {
+        "count": len(out),
+        "spent": sum(cents(d["amount"]) for d in settled
+                     if d["flow"] in ("spending", "card_payment_unlinked")) / 100,
+        "income": -sum(cents(d["amount"]) for d in settled if d["flow"] == "income") / 100,
+        "pending_count": sum(bool(d["pending"]) for d in out),
+    }
+    day_cents = {}
+    for d in out:
+        day_cents.setdefault(d["date"], 0)
+        if not d["pending"]:
+            day_cents[d["date"]] -= cents(d["amount"])
+    if cursor:
+        try:
+            cursor_date, cursor_id = json.loads(cursor)
+            if not isinstance(cursor_date, str) or not isinstance(cursor_id, str):
+                raise ValueError()
+            date.fromisoformat(cursor_date)
+        except (ValueError, TypeError):
+            raise HTTPException(422, "invalid transaction cursor")
+        out = [d for d in out if d["date"] < cursor_date
+               or (d["date"] == cursor_date and d["transaction_id"] > cursor_id)]
+    page = out[offset:offset + limit]
+    has_more = len(out) > offset + limit
+    next_cursor = json.dumps([page[-1]["date"], page[-1]["transaction_id"]]) if has_more and page else None
+    return {"transactions": page, "summary": summary,
+            "days": {day: amount / 100 for day, amount in day_cents.items()},
+            "has_more": has_more, "next_cursor": next_cursor}
+
+
+@app.patch("/transactions/{transaction_id}/category")
+async def patch_category(transaction_id: str, patch: CategoryPatch):
+    settings = get_settings()
+    if patch.category is not None and not is_valid_category(patch.category):
+        raise HTTPException(422, f"unknown category {patch.category}")
+
+    with db.connect(settings.db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM transactions WHERE transaction_id = ?", (transaction_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "unknown transaction")
+        conn.execute(
+            "UPDATE transactions SET category_override = ?, updated_at = ? WHERE transaction_id = ?",
+            (patch.category, db.utcnow(), transaction_id),
+        )
+        if patch.apply_to_merchant and patch.category is not None:
+            merchant_key = normalize_merchant(row["merchant_name"] or row["name"])
+            if merchant_key:
+                conn.execute(
+                    """INSERT INTO category_overrides (merchant_normalized, category, created_at)
+                       VALUES (?, ?, ?)
+                       ON CONFLICT(merchant_normalized) DO UPDATE SET category = excluded.category""",
+                    (merchant_key, patch.category, db.utcnow()),
+                )
+        conn.commit()
+    return {"transaction_id": transaction_id, "category": patch.category,
+            "applied_to_merchant": patch.apply_to_merchant}
+
+
+@app.get("/categories")
+async def categories(person: int | None = None, books: Books = "personal"):
+    settings = get_settings()
+    month = date.today().isoformat()[:7]
+    spend = _month_spend(settings.db_path, month, _person(settings, person), books)
+    return {
+        "categories": [
+            {"code": code, "label": label, "month_spend": round(spend.get(code, 0.0), 2)}
+            for code, label in {**PFC_PRIMARY, UNCATEGORIZED: "Uncategorized"}.items()
+        ]
+    }
+
+
+# ---------- budgets ----------
+
+def _finance_data():
+    module = chat.finance_tools()
+    return module.data, module.CFG
+
+
+def _date_range(start, end):
+    try:
+        for value in (start, end):
+            if value is not None and date.fromisoformat(value).isoformat() != value:
+                raise ValueError("dates must be YYYY-MM-DD")
+        if start and end and start > end:
+            raise ValueError("start must be on or before end")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+def _month_spend(db_path: str, month: str, person_id: int | None = None, books: Books = "personal") -> dict[str, float]:
+    data, cfg = _finance_data()
+    try:
+        first, last = data._month_bounds(month)
+    except (ValueError, TypeError):
+        raise HTTPException(422, "month must be YYYY-MM")
+    with db.connect(db_path) as conn:
+        txns = data.load_classified(conn, cfg, first.isoformat(), last.isoformat(), person_id, books)
+    spend: dict[str, float] = {}
+    for t in txns:
+        if t["flow"] in ("spending", "card_payment_unlinked"):
+            spend[t["category"]] = spend.get(t["category"], 0.0) + t["amount"]
+    return spend
+
+
+@app.get("/budgets")
+async def budgets(month: str | None = None, person: int | None = None, books: Books = "personal"):
+    """One person's budgets vs their spending, or (no person) every category's
+    limits summed across people vs everyone's spending, with a per-person split."""
+    settings = get_settings()
+    month = month or date.today().isoformat()[:7]
+    person = _person(settings, person)
+    spend = _month_spend(settings.db_path, month, person, books)
+    if books == "business":
+        return {"month": month, "person": None, "budgets": [], "unbudgeted_spend": round(sum(spend.values()), 2),
+                "spending_by_category": [{"category": c, "label": PFC_PRIMARY.get(c, c), "amount": round(v, 2)} for c, v in sorted(spend.items(), key=lambda x: -x[1])]}
+    with db.connect(settings.db_path) as conn:
+        if person is not None:
+            rows = conn.execute(
+                "SELECT category, monthly_limit FROM budgets WHERE person_id = ? ORDER BY category", (person,)
+            ).fetchall()
+            split: dict[str, list] = {}
+        else:
+            rows = conn.execute(
+                "SELECT category, SUM(monthly_limit) AS monthly_limit FROM budgets GROUP BY category ORDER BY category"
+            ).fetchall()
+            split = {}
+            for r in conn.execute("SELECT person_id, category, monthly_limit FROM budgets ORDER BY person_id"):
+                split.setdefault(r["category"], []).append(
+                    {"person_id": r["person_id"], "monthly_limit": r["monthly_limit"]})
+
+    budgeted = []
+    for r in rows:
+        spent = round(spend.get(r["category"], 0.0), 2)
+        budgeted.append({
+            "category": r["category"],
+            "label": PFC_PRIMARY.get(r["category"], r["category"]),
+            "monthly_limit": r["monthly_limit"],
+            "spent": spent,
+            "remaining": round(r["monthly_limit"] - spent, 2),
+            "pct": round(spent / r["monthly_limit"] * 100, 1) if r["monthly_limit"] else None,
+            "by_person": split.get(r["category"]),
+        })
+    budgeted_cats = {b["category"] for b in budgeted}
+    unbudgeted = round(sum(v for c, v in spend.items() if c not in budgeted_cats), 2)
+    return {"month": month, "person": person, "budgets": budgeted, "unbudgeted_spend": unbudgeted}
+
+
+@app.put("/budgets/{category}")
+async def put_budget(category: str, body: BudgetPut, person: int = Query(...)):
+    settings = get_settings()
+    _person(settings, person)
+    if not is_valid_category(category):
+        raise HTTPException(422, f"unknown category {category}")
+    now = db.utcnow()
+    with db.connect(settings.db_path) as conn:
+        conn.execute(
+            """INSERT INTO budgets (person_id, category, monthly_limit, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(person_id, category) DO UPDATE SET
+                 monthly_limit = excluded.monthly_limit, updated_at = excluded.updated_at""",
+            (person, category, body.monthly_limit, now, now),
+        )
+        conn.commit()
+    return {"category": category, "monthly_limit": body.monthly_limit, "person_id": person}
+
+
+@app.delete("/budgets/{category}")
+async def delete_budget(category: str, person: int = Query(...)):
+    settings = get_settings()
+    with db.connect(settings.db_path) as conn:
+        cur = conn.execute("DELETE FROM budgets WHERE category = ? AND person_id = ?", (category, person))
+        conn.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(404, "no budget for that category")
+    return {"deleted": category}
+
+
+# ---------- recurring ----------
+
+@app.get("/recurring")
+async def recurring_list(include_ignored: bool = False, person: int | None = None, books: Books = "personal"):
+    settings = get_settings()
+    q = """SELECT r.*, a.person_id, a.is_business FROM recurring_streams r
+           LEFT JOIN accounts a ON a.account_id = r.account_id WHERE 1 = 1"""
+    params: list = []
+    if _person(settings, person) is not None and books == "personal":
+        q += " AND a.person_id = ?"
+        params.append(person)
+    q += " ORDER BY r.next_due_date IS NULL, r.next_due_date"
+    with db.connect(settings.db_path) as conn:
+        rows = conn.execute(q, params).fetchall()
+        merchant_rules = book_rules.rules(conn)
+        data, cfg = _finance_data()
+        txns = data._load_txns(conn)
+        data.classify(txns, cfg)
+        flows = {t["transaction_id"]: t["flow"] for t in txns}
+        out = []
+        for r in rows:
+            d = dict(r)
+            d.update(book_rules.stream_state(conn, d, merchant_rules, flows))
+            if book_rules.in_books(d, books):
+                out.append(d)
+        out = data._drop_duplicate_streams(out)
+        oldest_sync = conn.execute("SELECT MIN(last_sync_at) FROM sync_state").fetchone()[0]
+        syncs = {r["account_id"]: r["last_sync_at"] for r in conn.execute(
+            "SELECT a.account_id, s.last_sync_at FROM accounts a LEFT JOIN sync_state s USING(item_id)")}
+        if not include_ignored:
+            out = [d for d in out if d["user_status"] != "ignored"]
+        for d in out:
+            d.update(recurring.price_state(conn, d))
+            d["display_name"] = recurring.stream_display_name(conn, d)
+            d["monthly_equivalent"] = recurring.monthly_equivalent(d)
+            d["status"] = data._stream_status(d, syncs.get(d["account_id"]) or oldest_sync)
+    active = [d for d in out if d["is_active"] and d["user_status"] != "ignored"
+              and d["status"] != "possibly_cancelled"
+              and not (d.get("flow") or "").startswith("owner_")]
+    return {"streams": out, "summary": {
+        "monthly_equivalent": round(sum(d["monthly_equivalent"] or 0 for d in active), 2),
+        "active_count": len(active),
+        "unestimated_count": sum(d["monthly_equivalent"] is None for d in active),
+    }}
+
+
+@app.post("/recurring/{stream_id}/confirm")
+async def confirm_stream(stream_id: str):
+    return _set_stream_status(stream_id, "confirmed")
+
+
+@app.post("/recurring/{stream_id}/ignore")
+async def ignore_stream(stream_id: str):
+    return _set_stream_status(stream_id, "ignored")
+
+
+def _set_stream_status(stream_id: str, status: str):
+    settings = get_settings()
+    with db.connect(settings.db_path) as conn:
+        cur = conn.execute(
+            "UPDATE recurring_streams SET user_status = ?, updated_at = ? WHERE stream_id = ?",
+            (status, db.utcnow(), stream_id),
+        )
+        conn.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(404, "unknown stream")
+    return {"stream_id": stream_id, "user_status": status}
+
+
+# ---------- net worth / items ----------
+
+@app.get("/networth")
+async def get_networth(days: int = Query(365, ge=1, le=3650), person: int | None = None, books: Books = "personal"):
+    settings = get_settings()
+    person_id = _person(settings, person)
+    return {"series": networth.series(settings.db_path, days, person_id, books),
+            **networth.coverage(settings.db_path, days, person_id, books),
+            **networth.comparison(settings.db_path, days, person_id, books)}
+
+
+@app.get("/items")
+async def items():
+    settings = get_settings()
+    out = []
+    with db.connect(settings.db_path) as conn:
+        for i in db.get_items(settings.db_path):
+            sync_row = conn.execute(
+                "SELECT * FROM sync_state WHERE item_id = ?", (i["item_id"],)
+            ).fetchone()
+            count = conn.execute(
+                "SELECT COUNT(*) c FROM accounts WHERE item_id = ?", (i["item_id"],)
+            ).fetchone()["c"]
+            out.append({
+                "item_id": i["item_id"],
+                "institution_id": i["institution_id"],
+                "institution_name": i["institution_name"],
+                "person_id": i["person_id"],
+                "environment": i["environment"],
+                "status": i["status"],
+                "error_code": i["error_code"],
+                "accounts": count,
+                "last_sync_at": sync_row["last_sync_at"] if sync_row else None,
+                "last_sync_status": sync_row["last_sync_status"] if sync_row else None,
+            })
+    return {"items": out}
+
+
+@app.patch("/items/{item_id}/owner")
+async def set_item_owner(item_id: str, body: OwnerPatch):
+    """Reassign an institution and all of its accounts."""
+    settings = get_settings()
+    _person(settings, body.person_id)
+    with db.connect(settings.db_path) as conn:
+        cur = conn.execute("UPDATE items SET person_id = ?, updated_at = ? WHERE item_id = ?",
+                           (body.person_id, db.utcnow(), item_id))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "unknown item")
+        conn.execute("UPDATE accounts SET person_id = ? WHERE item_id = ?", (body.person_id, item_id))
+        conn.commit()
+    return {"item_id": item_id, "person_id": body.person_id}
+
+
+# ---------- people ----------
+
+@app.get("/people")
+async def people():
+    settings = get_settings()
+    return {"people": [dict(p) for p in db.get_people(settings.db_path)]}
+
+
+@app.put("/people/{person_id}")
+async def put_person(person_id: int, body: PersonPut):
+    settings = get_settings()
+    _person(settings, person_id)
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(422, "name can't be blank")
+    with db.connect(settings.db_path) as conn:
+        try:
+            conn.execute("UPDATE people SET name = ?, color = ? WHERE id = ?", (name, body.color, person_id))
+            conn.commit()
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, f"someone is already called {name}")
+    return {"id": person_id, "name": name, "color": body.color}
+
+
+@app.delete("/items/{item_id}")
+async def delete_item(item_id: str, plaid: bool = False):
+    settings = get_settings()
+    item = db.get_item(settings.db_path, item_id)
+    if not item:
+        raise HTTPException(404, "unknown item")
+    plaid_removed = False
+    if plaid:
+        # Opt-in only: removing the Item at Plaid does NOT free a Trial slot,
+        # and forfeits the connection permanently.
+        async with _plaid(settings) as pc:
+            try:
+                await pc.remove_item(item["access_token"])
+                plaid_removed = True
+            except PlaidError as e:
+                raise HTTPException(502, str(e))
+    db.delete_item_local(settings.db_path, item_id)
+    return {"item_id": item_id, "deleted_locally": True, "removed_at_plaid": plaid_removed}
+
+
+# ---------- chat with the finance agent ----------
+
+@app.post("/chat")
+async def chat_send(req: ChatRequest):
+    settings = get_settings()
+    for pid in (req.asker_id, req.view_person_id):
+        _person(settings, pid)
+    if req.conversation_id is not None and not chat.conversation_exists(settings.db_path, req.conversation_id):
+        raise HTTPException(404, "unknown conversation")
+    stream = chat.chat_stream(settings.db_path, message=req.message, conversation_id=req.conversation_id,
+                              asker_id=req.asker_id, view_person_id=req.view_person_id, books=req.books)
+    return StreamingResponse(stream, media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/chat/conversations")
+async def chat_conversations():
+    settings = get_settings()
+    with db.connect(settings.db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, person_id, title, created_at, updated_at FROM chat_conversations ORDER BY updated_at DESC LIMIT 100"
+        ).fetchall()
+    return {"conversations": [dict(r) for r in rows]}
+
+
+@app.get("/chat/conversations/{conv_id}")
+async def chat_conversation(conv_id: int):
+    """Messages for display: user turns and assistant text, with the tools each answer used."""
+    settings = get_settings()
+    with db.connect(settings.db_path) as conn:
+        conv = conn.execute("SELECT id, person_id, title FROM chat_conversations WHERE id = ?", (conv_id,)).fetchone()
+        if not conv:
+            raise HTTPException(404, "unknown conversation")
+        rows = conn.execute(
+            "SELECT role, content, tool_calls, created_at FROM chat_messages WHERE conversation_id = ? ORDER BY id",
+            (conv_id,)).fetchall()
+    out, pending_tools = [], []
+    for r in rows:
+        if r["role"] == "assistant" and r["tool_calls"]:
+            pending_tools += [c["function"]["name"].removeprefix(chat.TOOL_PREFIX) for c in json.loads(r["tool_calls"])]
+        if r["role"] == "user" or (r["role"] == "assistant" and (r["content"] or "").strip()):
+            out.append({"role": r["role"], "content": r["content"], "created_at": r["created_at"],
+                        "tools": pending_tools if r["role"] == "assistant" else []})
+            if r["role"] == "assistant":
+                pending_tools = []
+    return {**dict(conv), "messages": out}
+
+
+@app.delete("/chat/conversations/{conv_id}")
+async def chat_delete(conv_id: int):
+    settings = get_settings()
+    with db.connect(settings.db_path) as conn:
+        cur = conn.execute("DELETE FROM chat_conversations WHERE id = ?", (conv_id,))
+        conn.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(404, "unknown conversation")
+    return {"deleted": conv_id}
+
+
+# ---------- shared business books ----------
+
+@app.get("/settings")
+async def app_settings():
+    with db.connect(get_settings().db_path) as conn:
+        return dict(conn.execute("SELECT key, value FROM app_settings"))
+
+
+@app.put("/settings/business")
+async def set_business_label(body: BusinessLabelPut):
+    label = body.business_label.strip()
+    if not label:
+        raise HTTPException(422, "business label cannot be blank")
+    with db.connect(get_settings().db_path) as conn:
+        conn.execute("UPDATE app_settings SET value = ? WHERE key = 'business_label'", (label,))
+        conn.commit()
+    return {"business_label": label}
+
+
+@app.patch("/accounts/{account_id}/business")
+async def set_account_business(account_id: str, body: BusinessPatch):
+    if body.is_business is None:
+        raise HTTPException(422, "account is_business must be true or false")
+    with db.connect(get_settings().db_path) as conn:
+        cur = conn.execute("UPDATE accounts SET is_business = ? WHERE account_id = ?", (int(body.is_business), account_id))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "unknown account")
+        conn.commit()
+    return {"account_id": account_id, "is_business": body.is_business}
+
+
+@app.patch("/transactions/{transaction_id}/business")
+async def set_transaction_business(transaction_id: str, body: BusinessPatch):
+    with db.connect(get_settings().db_path) as conn:
+        row = conn.execute("SELECT name, merchant_name FROM transactions WHERE transaction_id = ?", (transaction_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "unknown transaction")
+        key = normalize_merchant(row["merchant_name"] or row["name"])
+        if body.apply_to_merchant and not key:
+            raise HTTPException(422, "transaction has no merchant key")
+        # Merchant mode edits the rule and clears this transaction's override,
+        # so future rule changes also affect this row. Other explicit overrides win.
+        override = None if body.apply_to_merchant else body.is_business
+        conn.execute("UPDATE transactions SET business_override = ?, updated_at = ? WHERE transaction_id = ?", (override, db.utcnow(), transaction_id))
+        if body.apply_to_merchant:
+            if body.is_business is None:
+                conn.execute("DELETE FROM business_rules WHERE merchant_normalized = ?", (key,))
+            else:
+                conn.execute("INSERT INTO business_rules VALUES (?, ?, ?) ON CONFLICT(merchant_normalized) DO UPDATE SET is_business = excluded.is_business", (key, int(body.is_business), db.utcnow()))
+        conn.commit()
+    return {"transaction_id": transaction_id, "is_business": body.is_business, "applied_to_merchant": body.apply_to_merchant}
+
+
+@app.get("/flow")
+async def money_flow(start: str, end: str, person: int | None = None, books: Books = "personal"):
+    _date_range(start, end)
+    settings = get_settings()
+    person = _person(settings, person)
+    data, cfg = _finance_data()
+    with db.connect(settings.db_path) as conn:
+        return data.money_flow(conn, cfg, start, end, person, books)
+
+
+@app.get("/business/profit-and-loss")
+async def business_profit_and_loss(start: str, end: str):
+    _date_range(start, end)
+    data, cfg = _finance_data()
+    with db.connect(get_settings().db_path) as conn:
+        return data.profit_and_loss(conn, cfg, start, end)
+
+
+@app.get("/business/tax-report.csv")
+async def business_tax_csv(start: str, end: str):
+    _date_range(start, end)
+    data, cfg = _finance_data()
+    with db.connect(get_settings().db_path) as conn:
+        txns = data.load_classified(conn, cfg, start, end, books="business")
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["date", "merchant", "amount", "category", "account", "owner/whose card"])
+    def cell(value):
+        # Spreadsheet formula escaping for external bank descriptions.
+        text = str(value or "")
+        return "'" + text if text.lstrip().startswith(("=", "+", "-", "@")) else text
+    for t in txns:
+        if t["flow"] in ("spending", "card_payment_unlinked"):
+            writer.writerow([t["date"], cell(t["merchant"]), f"{t['amount']:.2f}", cell(cfg.label(t["category"])),
+                             cell(f"{t['acct_name']} (…{t['mask']})" if t["mask"] else t["acct_name"]), cell(t["owner"])])
+    return StreamingResponse(iter([output.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition": f'attachment; filename="business-expenses-{start}-{end}.csv"'})
+
+# Household planning and notification routes share the read-only agent math.
+from .elevate import router as elevate_router
+app.include_router(elevate_router)
+
+from .dashboard import router as dashboard_router
+app.include_router(dashboard_router)
+
+from .events import router as events_router
+app.include_router(events_router)

@@ -1,0 +1,15 @@
+# secrets and live data
+.env
+data/
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# web
+web/node_modules/
+web/dist/
+*.tsbuildinfo
+*.egg-info/

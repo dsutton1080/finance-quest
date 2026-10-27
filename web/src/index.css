@@ -1,0 +1,120 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  @apply bg-slate-950 text-slate-100 antialiased;
+}
+
+/* Markdown answers from the finance agent */
+.md > * + * { @apply mt-3; }
+.md h1, .md h2, .md h3 { @apply font-semibold text-slate-100; }
+.md h1 { @apply text-lg; }
+.md h2 { @apply text-base; }
+.md h3 { @apply text-sm; }
+.md ul { @apply list-disc space-y-1 pl-5; }
+.md ol { @apply list-decimal space-y-1 pl-5; }
+.md strong { @apply font-semibold text-slate-50; }
+.md a { @apply text-emerald-400 underline; }
+.md code { @apply rounded bg-slate-800 px-1 text-xs; }
+.md table { @apply block w-full overflow-x-auto text-xs sm:text-sm; border-collapse: collapse; }
+.md th, .md td { @apply border-b border-slate-800 px-2 py-1 text-left; }
+.md th { @apply font-semibold text-slate-400; }
+.md blockquote { @apply border-l-2 border-slate-700 pl-3 text-slate-400; }
+
+/* Slate 400 on slate 800/900 meets AA for small muted text. */
+.text-slate-500, .text-slate-600 { color: #a8b5c8; }
+.text-slate-400 { color: #a8b5c8; }
+button, select, input:not([type="checkbox"]):not([type="radio"]), textarea { min-height: 44px; }
+button { min-width: 44px; }
+input, select, textarea { max-width: 100%; }
+input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; }
+label:has(input[type="checkbox"]) { min-height: 44px; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #6ee7b7; outline-offset: 2px; }
+/* Home-screen web app: the status bar is translucent and drawn over the page,
+   so keep the header's content below it (and clear of landscape notches). */
+#app-header {
+  padding-top: calc(env(safe-area-inset-top, 0px) + min(8px, env(safe-area-inset-top, 0px)));
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+.mobile-nav { padding-bottom: env(safe-area-inset-bottom, 0px); }
+@media (max-width: 767px) {
+  .page-main { padding-bottom: calc(7rem + env(safe-area-inset-bottom, 0px)); }
+}
+.more-sheet { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); max-height: 85dvh; overflow-y: auto; top: auto; }
+section { min-width: 0; }
+
+.txn-sheet { top: auto; max-height: 90dvh; overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+.txn-details dt { color: #a8b5c8; }
+@media (min-width: 640px) { .txn-sheet { top: 0; } }
+@media (max-width: 639px) {
+  .page-main:has(.txn-page) { padding-top: 0; }
+  .txn-page { margin-inline: -1rem; }
+  .txn-page > .txn-list { margin-top: 0; border: 0; border-radius: 0; padding: 0; background: transparent; }
+  .txn-tools { position: sticky; top: var(--app-header-height, 113px); z-index: 5; border-radius: 0; border-inline: 0; padding: 10px 16px 8px; }
+  .txn-day { top: calc(var(--app-header-height, 113px) + var(--txn-tools-height, 150px)); }
+}
+
+/* Dashboard keeps the phone overview compact; details expand in place. */
+.dash-card { @apply relative min-w-0 rounded-xl border border-slate-800 bg-slate-900 px-3 pb-2; }
+.dash-hero { @apply border-emerald-800 bg-emerald-950/50 pt-3; }
+.dash-cta { @apply flex min-h-11 items-center rounded-xl border border-slate-800 px-3 text-xs text-emerald-300; }
+.dash-empty { @apply py-3 text-xs text-slate-400; }
+.dash-refresh { position: absolute; top: 0; right: 12px; min-height: 44px; }
+.dash-card:has(.dash-refresh) > div:first-child { padding-right: 125px; }
+.dash-grid > * { min-width: 0; }
+@media (max-width: 767px) {
+  #app-header > div { padding-block: 4px; }
+  #app-header > div > a { font-size: 15px; }
+  .page-main:has(.dash-grid) { padding-top: 12px; padding-inline: 12px; padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px)); }
+}
+@media (prefers-reduced-motion: reduce) { .animate-pulse { animation: none; } }
+
+summary:focus-visible { outline: 2px solid #6ee7b7; outline-offset: 2px; }
+
+/* Focused Settings pages share the Dashboard's compact surfaces. */
+.settings-panel { @apply min-w-0 rounded-xl border border-slate-800 bg-slate-900 p-4; }
+.settings-menu-row { @apply flex min-h-[72px] items-center gap-3 py-3; }
+.settings-page summary { list-style: none; }
+.settings-page summary::-webkit-details-marker { display: none; }
+.settings-bank[open] > summary > svg { transform: rotate(90deg); }
+.settings-page input[type="checkbox"] { accent-color: #10b981; }
+@media (max-width: 767px) {
+  .page-main:has(.settings-page), .page-main:has(.flow-page) { padding: 12px 12px calc(5.5rem + env(safe-area-inset-bottom, 0px)); }
+}
+.flow-panel { @apply min-w-0 rounded-xl border border-slate-800 bg-slate-900 p-3; }
+.flow-page summary { list-style: none; }
+.flow-page summary::-webkit-details-marker { display: none; }
+.flow-page svg [role="button"]:focus-visible { outline: 2px solid #6ee7b7; outline-offset: 3px; }
+
+/* Compact report pages share the Dashboard's phone margins and native expanders. */
+@media (max-width: 767px) {
+  .page-main:has(.compact-page) { padding: 12px 12px calc(5.5rem + env(safe-area-inset-bottom, 0px)); }
+}
+.compact-page summary { list-style: none; }
+.compact-page summary::-webkit-details-marker { display: none; }
+
+html[data-balances-hidden="true"] input[type="number"] { -webkit-text-security: disc; }
+html[data-balances-hidden="true"] .recharts-tooltip-wrapper, html[data-balances-hidden="true"] .recharts-yAxis { visibility: hidden; }
+textarea:focus-visible { outline: 2px solid #6ee7b7; outline-offset: 2px; }
+
+/* Desktop has no keyboard lock; mobile is a flex shell in the visual viewport. */
+.page-main:has(.ask-page) { height: calc(100dvh - var(--app-header-height, 160px)); padding: 12px 16px; }
+.ask-page { height: 100%; }
+.ask-page .md, .ask-page p { overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  html[data-ask-mobile], html[data-ask-mobile] body { overflow: hidden; overscroll-behavior: none; }
+  html[data-ask-mobile] .app-shell {
+    position: fixed; left: 0; right: 0; top: var(--vv-top, 0px);
+    height: var(--vv-height, 100dvh); min-height: 0;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  html[data-ask-mobile] #app-header { position: relative; flex-shrink: 0; }
+  html[data-ask-mobile] .page-main { flex: 1; min-height: 0; height: auto; width: 100%; overflow: hidden; padding: 8px 12px; }
+  /* Keeping nav in the flex flow reserves its real height, including the home indicator. */
+  html[data-ask-mobile] .mobile-nav { position: static; flex-shrink: 0; }
+  html[data-ask-keyboard] .mobile-nav, html[data-ask-keyboard] .header-people { display: none; }
+}
+/* Recharts measures labels offscreen; keep its aria-hidden helper invisible too. */
+#recharts_measurement_span { visibility: hidden; }

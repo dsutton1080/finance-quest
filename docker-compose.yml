@@ -1,0 +1,41 @@
+services:
+  api:
+    build:
+      context: ./api
+    container_name: finance-quest-api
+    restart: unless-stopped
+    env_file: .env
+    # Host network matches the ai-picks pattern on this box: sidesteps docker
+    # bridge -> host firewall rules. API binds on the host at :8441.
+    network_mode: host
+    volumes:
+      - ./data:/data
+      # Web chat ("Ask"): the same read-only agent tools, prompt and notes the
+      # opencode finance agent uses, plus the email ledger.
+      - ./mcp:/mcp:ro
+      - /home/user/finance:/ledger:ro
+    environment:
+      FINANCE_MCP_DIR: /mcp
+      FINANCE_MCP_CONFIG: /mcp/config.json
+      FINANCE_DB_PATH: /data/finance.db
+      FINANCE_LEDGER_PATH: /ledger/ledger.jsonl
+      LLM_BASE_URL: http://localhost:9080/v1   # llama-swap (host network)
+      LLM_MODEL: qwen3.8-27b
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import httpx; httpx.get('http://localhost:8441/health', timeout=4).raise_for_status()\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  web:
+    build:
+      context: ./web
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL}
+    container_name: finance-quest-web
+    restart: unless-stopped
+    ports:
+      - "8440:80"
+    depends_on:
+      - api
