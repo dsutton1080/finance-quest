@@ -196,7 +196,7 @@ export function EventForm({
         </label>
         <fieldset>
           <legend className="text-sm">Icon</legend>
-          <div className="mt-1 flex flex-wrap gap-2">
+          <div className="mt-1 grid grid-cols-4 gap-2">
             {EMOJI.map((em) => (
               <button
                 type="button"
@@ -204,7 +204,7 @@ export function EventForm({
                 aria-label={`Icon ${em}`}
                 aria-pressed={draft.emoji === em}
                 onClick={() => set({ emoji: draft.emoji === em ? "" : em })}
-                className={`grid h-11 w-11 place-items-center rounded-full text-xl ${draft.emoji === em ? "bg-emerald-700 ring-2 ring-emerald-300" : "bg-slate-800"}`}
+                className={`grid h-11 w-full place-items-center rounded-full text-xl ${draft.emoji === em ? "bg-emerald-700 ring-2 ring-emerald-300" : "bg-slate-800"}`}
               >
                 {em}
               </button>

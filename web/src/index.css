@@ -37,6 +37,10 @@ body {
 button, select, input:not([type="checkbox"]):not([type="radio"]), textarea { min-height: 44px; }
 button { min-width: 44px; }
 input, select, textarea { max-width: 100%; }
+/* iOS Safari gives date pickers an intrinsic min-width and centered text, so
+   they overflow narrow grids; let them shrink to their column and left-align. */
+input[type="date"], input[type="month"] { -webkit-appearance: none; appearance: none; min-width: 0; display: block; }
+input[type="date"]::-webkit-date-and-time-value, input[type="month"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 @media (max-width: 767px) {
   /* iOS Safari zooms any form control whose computed text is below 16px. */
   input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px; }
