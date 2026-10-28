@@ -9,7 +9,9 @@ import { useBalanceVisibility } from "../lib/useBalanceVisibility";
 import { useReport } from "../lib/useReport";
 import { usePeople } from "../lib/people";
 import { displayName } from "../lib/display";
+import { eventTransactionRequest } from "../lib/events";
 import {
+  BUSINESS,
   deleteEvent,
   EventDetail as EventData,
   EventSummary,
@@ -316,10 +318,20 @@ function AddTransactions({
   useBalanceVisibility();
   const [early, setEarly] = useState(false);
   const [query, setQuery] = useState("");
+  const { view, person, businessLabel } = usePeople();
   const start = early ? addDays(e.start_date, -30) : e.start_date;
-  const report = useReport(`tag:${e.id}:${start}`, () =>
-    getAllTransactions({ start, end: e.end_date, any_books: true }),
+  // Scoped to the person tab in the header, like every other list.
+  const report = useReport(`tag:${e.id}:${start}:${view}`, () =>
+    getAllTransactions(eventTransactionRequest(e, start, view)),
   );
+  const whose =
+    view === BUSINESS
+      ? `${businessLabel} transactions`
+      : view === null
+        ? "Everyone's personal transactions"
+        : person(view)
+          ? `${person(view)!.name}'s transactions`
+          : "your transactions";
   const others = useReport("events", () => getEvents());
   const otherName = (id: number) =>
     others.data?.events.find((x) => x.id === id)?.name ?? "another event";
@@ -388,6 +400,9 @@ function AddTransactions({
           />
           Include the 30 days before (flights, hotels booked ahead)
         </label>
+        <p className="text-xs text-slate-400">
+          Showing {whose}. Switch the tab at the top to add someone else's.
+        </p>
       </div>
       {error && <ErrorNote message={error} />}
       {report.error ? (
