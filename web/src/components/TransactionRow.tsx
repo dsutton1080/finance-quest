@@ -87,7 +87,7 @@ export default function TransactionRow({
       data-transaction-id={t.transaction_id}
       onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
       onClick={() => open ? setOpen(false) : onClick()}
-      className="txn-swipe-row relative z-10 flex w-full items-center gap-3 bg-slate-900 px-0 py-1.5 text-left hover:bg-slate-800/60"
+      className="txn-swipe-row relative z-10 flex w-full items-center gap-3 bg-inherit px-0 py-1.5 text-left hover:bg-slate-800/60"
       style={{ transform: open ? "translateX(-88px)" : undefined }}
     >
       <span

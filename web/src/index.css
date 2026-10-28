@@ -63,7 +63,7 @@ section { min-width: 0; }
 @media (max-width: 639px) {
   .page-main:has(.txn-page) { padding-top: 0; }
   .txn-page { margin-inline: -1rem; }
-  .txn-page > .txn-list { margin-top: 0; border: 0; border-radius: 0; padding: 0; background: transparent; }
+  .txn-page .txn-list { margin-top: 0; border: 0; border-radius: 0; padding: 0; background: transparent; }
   .txn-tools { position: sticky; top: var(--app-header-height, 113px); z-index: 5; border-radius: 0; border-inline: 0; padding: 10px 16px 8px; }
   .txn-day { top: calc(var(--app-header-height, 113px) + var(--txn-tools-height, 150px)); }
 }
