@@ -1,6 +1,7 @@
 import { maskMoneyText } from "../lib/display";
 import BalanceFreshness from "../components/BalanceFreshness";
 import { LoadingState } from "../components/PageState";
+import { ErrorNote } from "../components/Card";
 import { displayName } from "../lib/display";
 import { useBalanceVisibility } from "../lib/useBalanceVisibility";
 import { ReactNode, useEffect, useRef, useState } from "react";
@@ -15,11 +16,13 @@ import {
   getDashboard,
   liveGuard,
   refreshBalances,
+  syncNow,
 } from "../lib/api";
 import { accountBalance, budgetColor, spendingComparison } from "../lib/dashboard";
 import { dueLabel } from "../lib/dates";
 import { Owner, usePeople } from "../lib/people";
 import TransactionRow from "../components/TransactionRow";
+import { PullToRefreshIndicator, usePullToRefresh } from "../lib/usePullToRefresh";
 
 const names: Record<DashboardSection, string> = {
   hero: "Net worth",
@@ -120,6 +123,8 @@ function DashboardScope() {
   const [busy, setBusy] = useState<Partial<Record<DashboardSection, boolean>>>(
     {},
   );
+  const [reloadRevision, setReloadRevision] = useState(0);
+  const [syncError, setSyncError] = useState("");
   const live = useRef(true);
   const generations = useRef<Partial<Record<DashboardSection, number>>>({});
   useEffect(() => {
@@ -142,7 +147,16 @@ function DashboardScope() {
       live.current = false;
       g.stop();
     };
-  }, [view]);
+  }, [view, reloadRevision]);
+  const pull = usePullToRefresh(async () => {
+    setSyncError("");
+    try {
+      await syncNow();
+      setReloadRevision((n) => n + 1);
+    } catch (e) {
+      setSyncError(e instanceof Error ? e.message : "Transaction refresh failed. Please retry.");
+    }
+  });
   async function retry(section: DashboardSection) {
     const gen = (generations.current[section] ?? 0) + 1;
     generations.current[section] = gen;
@@ -206,6 +220,9 @@ function DashboardScope() {
     .sort((a, b) => (b.pct ?? 0) - (a.pct ?? 0));
   const goalData = result.sections.goals;
   return (
+    <>
+      <PullToRefreshIndicator {...pull} />
+      {syncError && <ErrorNote message={syncError} />}
     <div className="dash-grid grid items-start gap-2 lg:grid-cols-2">
       {card("hero", (d) => (
         <><Hero data={d} />{result.sections.accounts ? <BalanceFreshness accounts={result.sections.accounts.accounts} /> : <p className="py-1 text-[11px] text-slate-400">Balance update time unavailable</p>}</>
@@ -325,6 +342,7 @@ function DashboardScope() {
         <More to="/business">Business reports & tax export →</More>
       )}
     </div>
+    </>
   );
 }
 function RecentRow({

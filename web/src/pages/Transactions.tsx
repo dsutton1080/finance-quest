@@ -16,6 +16,7 @@ import {
   liveGuard,
   Transaction,
   TransactionsResult,
+  syncNow,
 } from "../lib/api";
 import { Spinner } from "../components/Card";
 import BusinessPicker from "../components/BusinessPicker";
@@ -23,6 +24,7 @@ import CategoryPicker from "../components/CategoryPicker";
 import TransactionDetail from "../components/TransactionDetail";
 import Sheet from "../components/Sheet";
 import { Owner, usePeople } from "../lib/people";
+import { PullToRefreshIndicator, usePullToRefresh } from "../lib/usePullToRefresh";
 
 const PAGE = 50;
 export default function Transactions() {
@@ -343,8 +345,18 @@ export default function Transactions() {
     setPage(0);
     setRevision((n) => n + 1);
   };
+  const pull = usePullToRefresh(async () => {
+    try {
+      await syncNow();
+      setPage(0);
+      setRevision((n) => n + 1);
+    } catch (e) {
+      reportError(e);
+    }
+  });
   return (
     <div className="txn-page sm:space-y-4">
+      <PullToRefreshIndicator {...pull} />
       <section
         aria-label="Transaction search and filters"
         className="txn-tools rounded-xl border border-slate-800 bg-slate-900 p-4"
@@ -438,7 +450,7 @@ export default function Transactions() {
                   <ul className="divide-y divide-slate-800/60">
                     {txns.map((t) => (
                       <li key={t.transaction_id} className="px-4 py-1">
-                        <TransactionRow t={t} together={together} onClick={() => setDetail(t)} />
+                        <TransactionRow t={t} together={together} onClick={() => setDetail(t)} onRecategorized={saved} />
                       </li>
                     ))}
                   </ul>
