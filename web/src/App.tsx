@@ -75,7 +75,7 @@ export default function App() {
     <div className="app-shell min-h-screen">
       <header
         id="app-header"
-        className="sticky top-0 z-10 border-b border-slate-800 bg-slate-900/95 backdrop-blur"
+        className="sticky top-0 z-40 border-b border-slate-800 bg-slate-900/95 backdrop-blur"
       >
         <div className="mx-auto max-w-6xl px-4 py-3">
           <Link
