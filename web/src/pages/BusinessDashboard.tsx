@@ -22,7 +22,7 @@ function today() {
   return new Date().toLocaleDateString("en-CA");
 }
 const field =
-  "mt-1 w-full min-w-0 rounded-md border border-slate-700 bg-slate-800 px-2 py-2 text-sm";
+  "mt-1 w-full min-w-0 rounded-md border border-slate-700 bg-slate-800 px-2 py-2 text-base sm:text-sm";
 
 export function ExpenseList({ rows }: { rows: ExpenseCategory[] }) {
   useBalanceVisibility();

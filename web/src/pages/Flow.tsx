@@ -108,7 +108,7 @@ export default function Flow() {
   }
   const business = view === BUSINESS;
   const field =
-    "mt-1 block w-full min-w-0 rounded-lg border border-slate-600 bg-slate-800 px-2 text-sm";
+    "mt-1 block w-full min-w-0 rounded-lg border border-slate-600 bg-slate-800 px-2 text-base sm:text-sm";
   const rows = data ? splitFlowRows(data.breakdown) : null;
   return (
     <div className="flow-page mx-auto max-w-5xl space-y-3">
@@ -137,7 +137,7 @@ export default function Flow() {
             aria-label="Period"
             value={["month", "last"].includes(period) ? "" : period}
             onChange={(e) => setPeriod(e.target.value)}
-            className="h-11 w-full min-w-0 rounded-lg border border-slate-700 bg-slate-900 pl-2 pr-1 text-xs text-slate-300"
+            className="h-11 w-full min-w-0 rounded-lg border border-slate-700 bg-slate-900 pl-2 pr-1 text-base text-slate-300 sm:text-xs"
           >
             <option value="" disabled>
               More periods

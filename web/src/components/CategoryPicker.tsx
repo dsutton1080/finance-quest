@@ -52,7 +52,7 @@ export default function CategoryPicker({
         <select
           value={selected}
           onChange={(e) => setSelected(e.target.value)}
-          className="mb-3 w-full rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm"
+          className="mb-3 w-full rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-base sm:text-sm"
         >
           {categories.map((c) => (
             <option key={c.code} value={c.code}>

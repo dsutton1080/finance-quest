@@ -239,7 +239,7 @@ export default function NetWorth() {
               >
                 {r}d
                 {sameHistory && (
-                  <span className="mt-0.5 block text-[10px]">Same history</span>
+                  <span className="mt-0.5 block text-xs">Same history</span>
                 )}
               </button>
             );

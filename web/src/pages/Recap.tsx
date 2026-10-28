@@ -44,7 +44,7 @@ export default function Recap() {
             value={month}
             max={new Date().toLocaleDateString("en-CA").slice(0, 7)}
             onChange={(e) => setMonth(e.target.value)}
-            className="mt-1 block w-full min-w-0 rounded-lg border border-slate-700 bg-slate-800 p-2 text-sm"
+            className="mt-1 block w-full min-w-0 rounded-lg border border-slate-700 bg-slate-800 p-2 text-base sm:text-sm"
           />
         </label>
       </div>

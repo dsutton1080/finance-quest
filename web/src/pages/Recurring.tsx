@@ -137,7 +137,7 @@ function RecurringScope() {
           aria-label="Sort recurring"
           value={sort}
           onChange={(e) => setSort(e.target.value)}
-          className="rounded-lg border border-slate-700 bg-slate-900 px-2"
+          className="rounded-lg border border-slate-700 bg-slate-900 px-2 text-base sm:text-sm"
         >
           <option value="due">Next due</option>
           <option value="cost">Monthly cost</option>

@@ -23,7 +23,7 @@ import { Card, ErrorNote, Spinner } from "../components/Card";
 import { EmptyState } from "../components/PageState";
 
 const field =
-  "mt-1 block w-full min-w-0 rounded-lg border border-slate-700 bg-slate-800 p-2 text-sm";
+  "mt-1 block w-full min-w-0 rounded-lg border border-slate-700 bg-slate-800 p-2 text-base sm:text-sm";
 const button =
   "min-h-11 rounded-lg bg-slate-800 px-3 text-sm hover:bg-slate-700 disabled:opacity-50";
 const today = () => new Date().toLocaleDateString("en-CA");
@@ -175,6 +175,7 @@ export default function Goals() {
                 <input
                   aria-label="Target amount"
                   type="number"
+                  inputMode="decimal"
                   min="0.01"
                   step="0.01"
                   required
@@ -475,6 +476,7 @@ function ContributionForm({
             aria-label={`Contribution amount for ${goal.name}`}
             required
             type="number"
+            inputMode="decimal"
             min="0.01"
             step="0.01"
             value={amount}

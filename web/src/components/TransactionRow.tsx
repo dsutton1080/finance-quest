@@ -89,7 +89,7 @@ export default function TransactionRow({
           </span>
           {t.mask && <span className="shrink-0">····{t.mask}</span>}
           {Boolean(t.effective_business) !== Boolean(t.is_business) && (
-            <span className="shrink-0 text-[10px] text-sky-300">
+            <span className="shrink-0 text-xs text-sky-300">
               {t.effective_business ? "Business" : "Personal"}
             </span>
           )}
@@ -99,7 +99,7 @@ export default function TransactionRow({
         <Amount t={t} />
         <span className="flex items-center gap-1">
           {showDate && (
-            <span className="text-[10px] text-slate-400">
+            <span className="text-xs text-slate-400">
               {["Today", "Yesterday"].includes(dayLabel(t.date))
                 ? dayLabel(t.date)
                 : new Date(`${t.date}T12:00:00`).toLocaleDateString("en-US", {
@@ -109,7 +109,7 @@ export default function TransactionRow({
             </span>
           )}
           {Boolean(t.pending) && (
-            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-200">
               Pending
             </span>
           )}

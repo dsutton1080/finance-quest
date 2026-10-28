@@ -234,7 +234,7 @@ export default function Transactions() {
     flows,
   ].filter(Boolean).length;
   const field =
-    "w-full min-w-0 rounded-lg border border-slate-700 bg-slate-800 px-2 text-sm";
+    "w-full min-w-0 rounded-lg border border-slate-700 bg-slate-800 px-2 text-base sm:text-sm";
   const resetPage = () => setPage(0);
   const filters = (
     <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -400,7 +400,7 @@ export default function Transactions() {
             ? `${current.summary.count.toLocaleString()} transactions · ${fmtUsd(current.summary.spent)} spent · ${fmtUsd(current.summary.income)} in`
             : "Loading transactions…"}
         </p>
-        <p className="text-[10px] leading-4 text-slate-400">
+        <p className="text-xs leading-4 text-slate-400">
           Settled totals · net of refunds · excludes transfers
           {current?.summary.pending_count
             ? ` · ${current.summary.pending_count} pending`

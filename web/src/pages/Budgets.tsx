@@ -226,7 +226,7 @@ function PersonalBudgets() {
                   value={newCat}
                   onChange={(e) => setNewCat(e.target.value)}
                   aria-label="Category"
-                  className="w-full min-w-0 rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm sm:w-auto"
+                  className="w-full min-w-0 rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-base sm:w-auto sm:text-sm"
                 >
                   <option value="">Choose category…</option>
                   {categories
@@ -239,13 +239,14 @@ function PersonalBudgets() {
                 </select>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0.01"
                   step="0.01"
                   placeholder="Monthly limit"
                   value={newLimit}
                   onChange={(e) => setNewLimit(e.target.value)}
                   aria-label="Monthly limit"
-                  className="w-36 min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm sm:flex-none"
+                  className="w-36 min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-base sm:flex-none sm:text-sm"
                 />
                 <button
                   disabled={busy || !newCat || !(Number(newLimit) > 0)}
@@ -323,6 +324,7 @@ function BudgetControls({
               <input
                 aria-label={`Limit for ${budget.label}`}
                 type="number"
+                inputMode="decimal"
                 required
                 min="0.01"
                 step="0.01"
