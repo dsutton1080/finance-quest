@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+
+const sourceRoot = new URL('../src/', import.meta.url);
+function sourceFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
+    entry.isDirectory() ? sourceFiles(join(dir, entry.name)) : entry.name.endsWith('.tsx') ? [join(dir, entry.name)] : []);
+}
+test('mobile controls cannot regress below iOS Safari’s 16px zoom threshold', () => {
+  const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+  assert.match(css, /@media \(max-width: 767px\)[\s\S]*font-size: 16px/);
+  for (const file of sourceFiles(sourceRoot.pathname)) {
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /text-\[10px\]/, file);
+  }
+});
 const flow=await import(pathToFileURL(process.env.FQ_HELPERS_DIR+'/flow.js'));
 const settings=await import(pathToFileURL(process.env.FQ_HELPERS_DIR+'/settings.js'));
 for(const [period,now,start,end] of [

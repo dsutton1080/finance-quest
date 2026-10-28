@@ -28,6 +28,10 @@ body {
 button, select, input:not([type="checkbox"]):not([type="radio"]), textarea { min-height: 44px; }
 button { min-width: 44px; }
 input, select, textarea { max-width: 100%; }
+@media (max-width: 767px) {
+  /* iOS Safari zooms any form control whose computed text is below 16px. */
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px; }
+}
 input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; }
 label:has(input[type="checkbox"]) { min-height: 44px; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #6ee7b7; outline-offset: 2px; }
@@ -42,10 +46,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (max-width: 767px) {
   .page-main { padding-bottom: calc(7rem + env(safe-area-inset-bottom, 0px)); }
 }
-.more-sheet { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); max-height: 85dvh; overflow-y: auto; top: auto; }
+.more-sheet { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); max-height: min(85dvh, calc(var(--sheet-viewport-height, 100dvh) - env(safe-area-inset-bottom, 0px))); overflow-y: auto; top: auto; }
 section { min-width: 0; }
 
-.txn-sheet { top: auto; max-height: 90dvh; overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+.txn-sheet { top: auto; max-height: min(90dvh, calc(var(--sheet-viewport-height, 100dvh) - env(safe-area-inset-bottom, 0px))); overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
 .txn-details dt { color: #a8b5c8; }
 @media (min-width: 640px) { .txn-sheet { top: 0; } }
 @media (max-width: 639px) {
@@ -100,7 +104,7 @@ html[data-balances-hidden="true"] .recharts-tooltip-wrapper, html[data-balances-
 textarea:focus-visible { outline: 2px solid #6ee7b7; outline-offset: 2px; }
 
 /* Desktop has no keyboard lock; mobile is a flex shell in the visual viewport. */
-.page-main:has(.ask-page) { height: calc(100dvh - var(--app-header-height, 160px)); padding: 12px 16px; }
+.page-main:has(.ask-page) { height: calc(100dvh - var(--app-header-height, 0px) - 4rem - env(safe-area-inset-bottom, 0px)); padding: 12px 16px; }
 .ask-page { height: 100%; }
 .ask-page .md, .ask-page p { overflow-wrap: anywhere; }
 @media (max-width: 767px) {

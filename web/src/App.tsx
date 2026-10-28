@@ -7,6 +7,7 @@ import Icon, { IconName } from "./components/Icon";
 import Dashboard from "./pages/Dashboard";
 import { PersonPicker, PersonTabs, usePeople } from "./lib/people";
 import { LoadingState, PageState } from "./components/PageState";
+import { useSheetDismissGesture } from "./components/Sheet";
 
 const BusinessReports = lazy(() => import("./pages/BusinessDashboard"));
 const Flow = lazy(() => import("./pages/Flow"));
@@ -44,6 +45,7 @@ export default function App() {
   const location = useLocation();
   const { view } = usePeople();
   const sheet = useRef<HTMLDialogElement>(null);
+  const moreDismissGesture = useSheetDismissGesture(sheet, () => setMore(false));
   useEffect(() => {
     const header = document.getElementById("app-header");
     if (!header) return;
@@ -169,7 +171,7 @@ export default function App() {
             to={n.to}
             end={n.to === "/"}
             className={({ isActive }) =>
-              `flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 px-0.5 text-[10px] ${isActive ? "text-emerald-300" : "text-slate-300"}`
+              `flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 px-0.5 text-xs ${isActive ? "text-emerald-300" : "text-slate-300"}`
             }
           >
             <Icon name={n.icon as IconName} />
@@ -182,7 +184,7 @@ export default function App() {
           aria-expanded={more}
           aria-haspopup="dialog"
           onClick={() => setMore(true)}
-          className={`flex min-h-16 flex-col items-center justify-center gap-1 text-[10px] ${NAV.slice(4).some((n) => n.to === location.pathname || location.pathname.startsWith(`${n.to}/`)) ? "text-emerald-300" : "text-slate-300"}`}
+          className={`flex min-h-16 flex-col items-center justify-center gap-1 text-xs ${NAV.slice(4).some((n) => n.to === location.pathname || location.pathname.startsWith(`${n.to}/`)) ? "text-emerald-300" : "text-slate-300"}`}
         >
           <Icon name="more" />
           More
@@ -217,10 +219,14 @@ export default function App() {
         onClick={(e) => {
           if (e.target === sheet.current) setMore(false);
         }}
+        {...moreDismissGesture}
         aria-labelledby="more-title"
         className="more-sheet fixed inset-x-0 bottom-0 m-0 w-full max-w-none rounded-t-2xl border border-slate-700 bg-slate-900 p-4 text-slate-100 backdrop:bg-black/60"
       >
-        <div className="mb-2 flex items-center justify-between">
+        <div data-sheet-drag-handle className="-mx-4 -mt-3 mb-2 flex justify-center py-2 sm:hidden">
+          <span className="h-1 w-10 rounded-full bg-slate-600" />
+        </div>
+        <div data-sheet-drag-handle className="mb-2 flex items-center justify-between">
           <h2 id="more-title" className="text-lg font-semibold">
             More
           </h2>
