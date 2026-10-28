@@ -7,10 +7,12 @@ body {
   overscroll-behavior-y: contain;
 }
 .pull-indicator { position: fixed; z-index: 30; left: 50%; top: var(--app-header-height, 0px); display: grid; height: 32px; width: 32px; place-items: center; border-radius: 9999px; background: #1e293b; color: #a7f3d0; box-shadow: 0 2px 8px #0008; pointer-events: none; }
+.pull-content { transform: translateY(var(--pull-distance, 0px)); transition: transform 180ms ease-out; }
+.pull-content.is-pulling { transition: none; }
 .pull-spinner { animation: pull-spin .7s linear infinite; }
-.txn-swipe > button { transition: transform 160ms ease-out; }
+.txn-swipe-row, .txn-category-action { transition: transform 160ms ease-out, opacity 160ms ease-out; }
 @keyframes pull-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .pull-spinner { animation: none; } .txn-swipe > button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .pull-spinner { animation: none; } .pull-content, .txn-swipe-row, .txn-category-action { transition: none; } }
 
 /* Markdown answers from the finance agent */
 .md > * + * { @apply mt-3; }

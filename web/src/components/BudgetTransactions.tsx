@@ -87,6 +87,7 @@ export default function BudgetTransactions({
               together={together}
               showDate
               compactCategory
+              categories={categories.data?.categories}
               onClick={() => setDetail(t)}
               onRecategorized={() => {
                 setRevision((n) => n + 1);

@@ -4,7 +4,7 @@ import { LoadingState } from "../components/PageState";
 import { ErrorNote } from "../components/Card";
 import { displayName } from "../lib/display";
 import { useBalanceVisibility } from "../lib/useBalanceVisibility";
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { CSSProperties, ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   Account,
@@ -222,6 +222,7 @@ function DashboardScope() {
   return (
     <>
       <PullToRefreshIndicator {...pull} />
+      <div className={`pull-content ${pull.pulling ? "is-pulling" : ""}`} style={{ "--pull-distance": `${pull.distance}px` } as CSSProperties}>
       {syncError && <ErrorNote message={syncError} />}
     <div className="dash-grid grid items-start gap-2 lg:grid-cols-2">
       {card("hero", (d) => (
@@ -342,6 +343,7 @@ function DashboardScope() {
         <More to="/business">Business reports & tax export →</More>
       )}
     </div>
+      </div>
     </>
   );
 }

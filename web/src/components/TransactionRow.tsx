@@ -1,6 +1,6 @@
 import { displayName } from "../lib/display";
 import { useBalanceVisibility } from "../lib/useBalanceVisibility";
-import { Transaction, fmtUsd } from "../lib/api";
+import { Category, Transaction, fmtUsd } from "../lib/api";
 import { usePeople } from "../lib/people";
 import { useEffect, useRef, useState } from "react";
 import CategoryPicker from "./CategoryPicker";
@@ -41,6 +41,7 @@ export default function TransactionRow({
   onClick,
   showDate = false,
   compactCategory = false,
+  categories,
   onRecategorized,
 }: {
   t: Transaction;
@@ -48,6 +49,7 @@ export default function TransactionRow({
   onClick: () => void;
   showDate?: boolean;
   compactCategory?: boolean;
+  categories?: Category[];
   onRecategorized?: () => void;
 }) {
   useBalanceVisibility();
@@ -80,12 +82,12 @@ export default function TransactionRow({
   };
   return (
     <div className="txn-swipe relative overflow-hidden">
-      {onRecategorized && <button aria-hidden={!open} tabIndex={open ? 0 : -1} onClick={() => setEditing(true)} className={`txn-category-action absolute inset-y-0 right-0 z-0 w-[88px] bg-emerald-700 text-sm font-medium ${open ? "opacity-100" : "pointer-events-none opacity-0"}`}>Category</button>}
+      {onRecategorized && <button aria-hidden={!open} tabIndex={open ? 0 : -1} onClick={() => setEditing(true)} className={`txn-category-action absolute right-0 top-0 z-0 flex h-full w-[88px] items-center justify-center bg-emerald-700 text-sm font-medium ${open ? "opacity-100" : "pointer-events-none opacity-0"}`}>Category</button>}
     <button
       data-transaction-id={t.transaction_id}
       onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
       onClick={() => open ? setOpen(false) : onClick()}
-      className="relative z-[1] flex w-full items-center gap-3 bg-inherit px-0 py-1.5 text-left hover:bg-slate-800/60"
+      className="txn-swipe-row relative z-10 flex w-full items-center gap-3 bg-slate-900 px-0 py-1.5 text-left hover:bg-slate-800/60"
       style={{ transform: open ? "translateX(-88px)" : undefined }}
     >
       <span
@@ -151,7 +153,7 @@ export default function TransactionRow({
         </span>
       </span>
     </button>
-    {editing && <CategoryPicker txn={t} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); setOpen(false); onRecategorized?.(); }} />}
+    {editing && <CategoryPicker txn={t} categories={categories} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); setOpen(false); onRecategorized?.(); }} />}
     </div>
   );
 }

@@ -3,26 +3,30 @@ import { usePageError } from "./PageState";
 import Sheet from "./Sheet";
 import { useEffect, useState } from "react";
 import { getCategories, patchCategory, Transaction } from "../lib/api";
+import type { Category } from "../lib/api";
 
 export default function CategoryPicker({
   txn,
   onClose,
   onSaved,
+  categories: suppliedCategories,
 }: {
   txn: Transaction;
   onClose: () => void;
   onSaved: () => void;
+  categories?: Category[];
 }) {
   const reportError = usePageError();
-  const [categories, setCategories] = useState<{ code: string; label: string }[]>([]);
+  const [loadedCategories, setLoadedCategories] = useState<{ code: string; label: string }[]>([]);
+  const categories = suppliedCategories ?? loadedCategories;
   const [selected, setSelected] = useState(txn.effective_category);
   const [applyToMerchant, setApplyToMerchant] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    getCategories().then((r) => setCategories(r.categories)).catch(reportError);
-  }, []);
+    if (!suppliedCategories) getCategories().then((r) => setLoadedCategories(r.categories)).catch(reportError);
+  }, [suppliedCategories, reportError]);
 
   async function save(category: string | null) {
     setBusy(true);
@@ -39,7 +43,6 @@ export default function CategoryPicker({
   return (
     <Sheet title="Categorize" onClose={onClose}>
       <div>
-        <h3 className="mb-1 font-semibold">Categorize</h3>
         <p className="mb-4 truncate text-sm text-slate-400">
           {displayName(txn.merchant_name ?? txn.name)}
         </p>
@@ -87,7 +90,7 @@ export default function CategoryPicker({
             </button>
             <button
               onClick={() => save(selected)}
-              disabled={busy}
+              disabled={busy || (selected === txn.effective_category && !applyToMerchant)}
               className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
             >
               Save

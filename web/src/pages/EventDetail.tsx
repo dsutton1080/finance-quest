@@ -109,6 +109,7 @@ export default function EventDetail() {
                 together
                 showDate
                 compactCategory
+                categories={categories.data?.categories}
                 onClick={() => setDetail(t)}
                 onRecategorized={reload}
               />

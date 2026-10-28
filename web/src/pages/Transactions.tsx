@@ -4,7 +4,7 @@ import TransactionRow, { Amount } from "../components/TransactionRow";
 import { householdDay, dayLabel } from "../lib/dates";
 import { EmptyState, usePageError } from "../components/PageState";
 import { useSearchParams } from "react-router-dom";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BUSINESS,
   Account,
@@ -357,6 +357,7 @@ export default function Transactions() {
   return (
     <div className="txn-page sm:space-y-4">
       <PullToRefreshIndicator {...pull} />
+      <div className={`pull-content ${pull.pulling ? "is-pulling" : ""}`} style={{ "--pull-distance": `${pull.distance}px` } as CSSProperties}>
       <section
         aria-label="Transaction search and filters"
         className="txn-tools rounded-xl border border-slate-800 bg-slate-900 p-4"
@@ -450,7 +451,7 @@ export default function Transactions() {
                   <ul className="divide-y divide-slate-800/60">
                     {txns.map((t) => (
                       <li key={t.transaction_id} className="px-4 py-1">
-                        <TransactionRow t={t} together={together} onClick={() => setDetail(t)} onRecategorized={saved} />
+                        <TransactionRow t={t} together={together} categories={categories} onClick={() => setDetail(t)} onRecategorized={saved} />
                       </li>
                     ))}
                   </ul>
@@ -583,6 +584,7 @@ export default function Transactions() {
       {editing && (
         <CategoryPicker
           txn={editing}
+          categories={categories}
           onClose={() => setEditing(null)}
           onSaved={saved}
         />
@@ -595,5 +597,6 @@ export default function Transactions() {
         />
       )}
     </div>
+      </div>
   );
 }

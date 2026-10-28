@@ -9,6 +9,8 @@ export const shouldEngagePull = (dx: number, dy: number) =>
 export function usePullToRefresh(onRefresh: () => Promise<void>) {
   const [distance, setDistance] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [pulling, setPulling] = useState(false);
+  const distanceRef = useRef(0);
   const start = useRef<{ x: number; y: number; engaged: boolean } | null>(null);
   const refresh = useRef(onRefresh);
   refresh.current = onRefresh;
@@ -33,18 +35,29 @@ export function usePullToRefresh(onRefresh: () => Promise<void>) {
           return;
         }
         state.engaged = true;
+        setPulling(true);
       }
       event.preventDefault();
-      setDistance(pullDistance(dy));
+      const nextDistance = pullDistance(dy);
+      distanceRef.current = nextDistance;
+      setDistance(nextDistance);
     };
     const end = () => {
       const state = start.current;
       start.current = null;
-      const ready = Boolean(state?.engaged && distance >= PULL_THRESHOLD);
-      setDistance(0);
-      if (!ready || refreshing) return;
+      const ready = Boolean(state?.engaged && distanceRef.current >= PULL_THRESHOLD);
+      setPulling(false);
+      if (!ready || refreshing) {
+        distanceRef.current = 0;
+        setDistance(0);
+        return;
+      }
       setRefreshing(true);
-      void refresh.current().finally(() => setRefreshing(false));
+      void refresh.current().finally(() => {
+        setRefreshing(false);
+        distanceRef.current = 0;
+        setDistance(0);
+      });
     };
     window.addEventListener("touchstart", down, { passive: true });
     window.addEventListener("touchmove", move, { passive: false });
@@ -56,14 +69,15 @@ export function usePullToRefresh(onRefresh: () => Promise<void>) {
       window.removeEventListener("touchend", end);
       window.removeEventListener("touchcancel", end);
     };
-  }, [distance, refreshing]);
-  return { distance, refreshing };
+  }, [refreshing]);
+  return { distance, refreshing, pulling };
 }
 
 export function PullToRefreshIndicator({ distance, refreshing }: { distance: number; refreshing: boolean }) {
   if (!distance && !refreshing) return null;
   const ready = distance >= PULL_THRESHOLD;
-  return <div className="pull-indicator" style={{ transform: `translate(-50%, ${Math.min(distance, 90)}px)` }} role="status" aria-live="polite">
+  const gapOffset = Math.max(0, (Math.min(distance, 90) - 32) / 2);
+  return <div className="pull-indicator" style={{ transform: `translate(-50%, ${gapOffset}px)` }} role="status" aria-live="polite">
     <span className={refreshing ? "pull-spinner" : ""}>{refreshing ? "↻" : ready ? "↑" : "↓"}</span>
     <span className="sr-only">{refreshing ? "Refreshing" : ready ? "Release to refresh" : "Pull to refresh"}</span>
   </div>;
