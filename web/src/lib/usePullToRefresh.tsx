@@ -10,6 +10,7 @@ export function usePullToRefresh(onRefresh: () => Promise<void>) {
   const [distance, setDistance] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [pulling, setPulling] = useState(false);
+  const [settling, setSettling] = useState(false);
   const distanceRef = useRef(0);
   const start = useRef<{ x: number; y: number; engaged: boolean } | null>(null);
   const refresh = useRef(onRefresh);
@@ -47,16 +48,24 @@ export function usePullToRefresh(onRefresh: () => Promise<void>) {
       start.current = null;
       const ready = Boolean(state?.engaged && distanceRef.current >= PULL_THRESHOLD);
       setPulling(false);
+      const settle = () => {
+        // Keep a transform only for the release animation. At rest this wrapper
+        // must not become a transformed containing block for sticky children.
+        setSettling(true);
+        window.requestAnimationFrame(() => {
+          distanceRef.current = 0;
+          setDistance(0);
+          window.setTimeout(() => setSettling(false), 180);
+        });
+      };
       if (!ready || refreshing) {
-        distanceRef.current = 0;
-        setDistance(0);
+        settle();
         return;
       }
       setRefreshing(true);
       void refresh.current().finally(() => {
         setRefreshing(false);
-        distanceRef.current = 0;
-        setDistance(0);
+        settle();
       });
     };
     window.addEventListener("touchstart", down, { passive: true });
@@ -70,7 +79,7 @@ export function usePullToRefresh(onRefresh: () => Promise<void>) {
       window.removeEventListener("touchcancel", end);
     };
   }, [refreshing]);
-  return { distance, refreshing, pulling };
+  return { distance, refreshing, pulling, settling };
 }
 
 export function PullToRefreshIndicator({ distance, refreshing }: { distance: number; refreshing: boolean }) {

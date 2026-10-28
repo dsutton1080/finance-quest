@@ -222,7 +222,7 @@ function DashboardScope() {
   return (
     <>
       <PullToRefreshIndicator {...pull} />
-      <div className={`pull-content ${pull.pulling ? "is-pulling" : ""}`} style={{ "--pull-distance": `${pull.distance}px` } as CSSProperties}>
+      <div className={`pull-content ${pull.pulling ? "is-pulling" : ""} ${pull.settling ? "is-settling" : ""}`} style={{ "--pull-distance": `${pull.distance}px` } as CSSProperties}>
       {syncError && <ErrorNote message={syncError} />}
     <div className="dash-grid grid items-start gap-2 lg:grid-cols-2">
       {card("hero", (d) => (

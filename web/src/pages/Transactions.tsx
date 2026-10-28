@@ -357,7 +357,7 @@ export default function Transactions() {
   return (
     <div className="txn-page sm:space-y-4">
       <PullToRefreshIndicator {...pull} />
-      <div className={`pull-content ${pull.pulling ? "is-pulling" : ""}`} style={{ "--pull-distance": `${pull.distance}px` } as CSSProperties}>
+      <div className={`pull-content ${pull.pulling ? "is-pulling" : ""} ${pull.settling ? "is-settling" : ""}`} style={{ "--pull-distance": `${pull.distance}px` } as CSSProperties}>
       <section
         aria-label="Transaction search and filters"
         className="txn-tools rounded-xl border border-slate-800 bg-slate-900 p-4"
@@ -434,7 +434,7 @@ export default function Transactions() {
             <div className="sm:hidden">
               {groups.map(([day, txns]) => (
                 <section key={day} aria-label={dayLabel(day)}>
-                  <div className="txn-day sticky z-[2] flex items-center justify-between gap-2 border-y border-slate-800 bg-slate-950 px-4 py-2 text-xs">
+                  <div className="txn-day sticky z-10 flex items-center justify-between gap-2 border-y border-slate-800 bg-slate-950 px-4 py-2 text-xs">
                     <h2 className="font-semibold">{dayLabel(day)}</h2>
                     <span
                       title="Net account movement; settled only"
