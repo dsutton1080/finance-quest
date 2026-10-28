@@ -110,6 +110,7 @@ export default function EventDetail() {
                 showDate
                 compactCategory
                 onClick={() => setDetail(t)}
+                onRecategorized={reload}
               />
             ))}
           </div>

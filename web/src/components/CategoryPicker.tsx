@@ -1,5 +1,6 @@
 import { displayName } from "../lib/display";
 import { usePageError } from "./PageState";
+import Sheet from "./Sheet";
 import { useEffect, useState } from "react";
 import { getCategories, patchCategory, Transaction } from "../lib/api";
 
@@ -36,14 +37,8 @@ export default function CategoryPicker({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-20 flex items-center justify-center bg-black/60 p-4"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-sm rounded-xl border border-slate-700 bg-slate-900 p-5"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Sheet title="Categorize" onClose={onClose}>
+      <div>
         <h3 className="mb-1 font-semibold">Categorize</h3>
         <p className="mb-4 truncate text-sm text-slate-400">
           {displayName(txn.merchant_name ?? txn.name)}
@@ -52,6 +47,7 @@ export default function CategoryPicker({
         <select
           value={selected}
           onChange={(e) => setSelected(e.target.value)}
+          aria-label="Transaction category"
           className="mb-3 w-full rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-base sm:text-sm"
         >
           {categories.map((c) => (
@@ -99,6 +95,6 @@ export default function CategoryPicker({
           </div>
         </div>
       </div>
-    </div>
+    </Sheet>
   );
 }

@@ -2,6 +2,9 @@ import { displayName } from "../lib/display";
 import { useBalanceVisibility } from "../lib/useBalanceVisibility";
 import { Transaction, fmtUsd } from "../lib/api";
 import { usePeople } from "../lib/people";
+import { useEffect, useRef, useState } from "react";
+import CategoryPicker from "./CategoryPicker";
+export const shouldOpenSwipe = (dx: number, dy: number) => dx < -10 && Math.abs(dx) > Math.abs(dy) * 1.5;
 import { dayLabel } from "../lib/dates";
 const palette = [
   "#60a5fa",
@@ -38,20 +41,52 @@ export default function TransactionRow({
   onClick,
   showDate = false,
   compactCategory = false,
+  onRecategorized,
 }: {
   t: Transaction;
   together: boolean;
   onClick: () => void;
   showDate?: boolean;
   compactCategory?: boolean;
+  onRecategorized?: () => void;
 }) {
   useBalanceVisibility();
   const { person } = usePeople();
+  const [open, setOpen] = useState(false), [editing, setEditing] = useState(false);
+  const gesture = useRef<{ x: number; y: number; active: boolean } | null>(null);
+  useEffect(() => {
+    const close = () => setOpen(false);
+    const other = (e: Event) => { if ((e as CustomEvent).detail !== t.transaction_id) close(); };
+    window.addEventListener("scroll", close, { passive: true });
+    window.addEventListener("fq-transaction-row-open", other);
+    return () => { window.removeEventListener("scroll", close); window.removeEventListener("fq-transaction-row-open", other); };
+  }, [t.transaction_id]);
+  const reveal = () => { window.dispatchEvent(new CustomEvent("fq-transaction-row-open", { detail: t.transaction_id })); setOpen(true); };
+  const onTouchStart = (e: React.TouchEvent) => {
+    if (!onRecategorized || e.touches.length !== 1) return;
+    const touch = e.touches[0]; gesture.current = { x: touch.clientX, y: touch.clientY, active: false };
+  };
+  const onTouchMove = (e: React.TouchEvent) => {
+    const state = gesture.current; if (!state || e.touches.length !== 1) return;
+    const touch = e.touches[0], dx = touch.clientX - state.x, dy = touch.clientY - state.y;
+    if (!state.active) { if (shouldOpenSwipe(dx, dy)) state.active = true; else if (Math.abs(dy) > 10 || dx > 10) gesture.current = null; }
+    if (state.active) e.preventDefault();
+  };
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const state = gesture.current; gesture.current = null;
+    if (!state) return;
+    const touch = e.changedTouches[0], dx = touch.clientX - state.x, dy = touch.clientY - state.y;
+    if (state.active && shouldOpenSwipe(dx, dy)) reveal();
+  };
   return (
+    <div className="txn-swipe relative overflow-hidden">
+      {onRecategorized && <button aria-hidden={!open} tabIndex={open ? 0 : -1} onClick={() => setEditing(true)} className={`txn-category-action absolute inset-y-0 right-0 z-0 w-[88px] bg-emerald-700 text-sm font-medium ${open ? "opacity-100" : "pointer-events-none opacity-0"}`}>Category</button>}
     <button
       data-transaction-id={t.transaction_id}
-      onClick={onClick}
-      className="flex w-full items-center gap-3 px-0 py-1.5 text-left hover:bg-slate-800/60"
+      onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
+      onClick={() => open ? setOpen(false) : onClick()}
+      className="relative z-[1] flex w-full items-center gap-3 bg-inherit px-0 py-1.5 text-left hover:bg-slate-800/60"
+      style={{ transform: open ? "translateX(-88px)" : undefined }}
     >
       <span
         aria-hidden="true"
@@ -116,6 +151,8 @@ export default function TransactionRow({
         </span>
       </span>
     </button>
+    {editing && <CategoryPicker txn={t} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); setOpen(false); onRecategorized?.(); }} />}
+    </div>
   );
 }
 export { Amount };
