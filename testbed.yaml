@@ -1,0 +1,27 @@
+version: 1
+name: finance-quest
+
+compose:
+  files: [docker-compose.testbed.yml]
+  expose:
+    api: { port: 8441, health: /health }
+    web: { port: 80, health: / }
+  primary: web
+  env:
+    VITE_API_BASE_URL: "{apps.api.url}"
+
+tests:
+  api:
+    run: >-
+      docker compose -p "tb-$TB_SLUG" -f docker-compose.testbed.yml exec -T api sh -lc
+      'pip install --no-cache-dir pytest pytest-asyncio respx && pytest -q'
+    needs: up
+  mcp:
+    run: >-
+      docker compose -p "tb-$TB_SLUG" -f docker-compose.testbed.yml exec -T api sh -lc
+      'pip install --no-cache-dir pytest && env -u FINANCE_DB_PATH -u FINANCE_LEDGER_PATH
+      PYTHONPATH=/mcp:/app pytest -q /mcp/tests'
+    needs: up
+  web:
+    cwd: web
+    run: npm run test && npx tsc --noEmit -p .

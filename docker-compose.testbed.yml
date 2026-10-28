@@ -1,0 +1,42 @@
+services:
+  seed-db:
+    image: alpine:3.20
+    volumes:
+      - ./data:/seed:ro
+      - finance-data:/data
+    command: >-
+      sh -c 'test -f /data/finance.db || cp /seed/finance.db /data/finance.db'
+
+  api:
+    build:
+      context: ./api
+    depends_on:
+      seed-db:
+        condition: service_completed_successfully
+    volumes:
+      - finance-data:/data
+      - ./api:/app
+      - ./mcp:/mcp:ro
+    environment:
+      FINANCE_DB_PATH: /data/finance.db
+      FINANCE_MCP_DIR: /mcp
+      FINANCE_MCP_CONFIG: /mcp/config.json
+      FINANCE_LEDGER_PATH: /tmp/ledger.jsonl
+      PLAID_CLIENT_ID: test-client-id
+      PLAID_SECRET: test-secret
+      PLAID_SECRET_SANDBOX: test-secret
+      PLAID_ENV: sandbox
+      ALLOW_PRODUCTION_LINK: "0"
+      LLM_BASE_URL: http://invalid.test/v1
+      LLM_MODEL: test-model
+
+  web:
+    build:
+      context: ./web
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL}
+    depends_on:
+      - api
+
+volumes:
+  finance-data:
