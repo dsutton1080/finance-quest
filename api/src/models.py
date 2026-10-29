@@ -17,6 +17,14 @@ class CategoryPatch(BaseModel):
     apply_to_merchant: bool = False
 
 
+class ReviewedPatch(BaseModel):
+    reviewed: bool
+
+
+class RecurringCancelPatch(BaseModel):
+    cancel_date: str | None = None
+
+
 class BudgetPut(BaseModel):
     monthly_limit: float
 

@@ -7,6 +7,7 @@ import {
   getEvents,
   patchBusiness,
   patchCategory,
+  patchReviewed,
   setTransactionEvent,
   Transaction,
 } from "../lib/api";
@@ -124,6 +125,13 @@ export default function TransactionDetail({
           Matched owner movement, excluded from income and spending.
         </p>
       )}
+      <button
+        disabled={busy}
+        onClick={() => save(() => patchReviewed(t.transaction_id, !t.reviewed_at))}
+        className="mb-5 min-h-11 w-full rounded-lg bg-slate-800 px-3 text-sm text-slate-200"
+      >
+        {t.reviewed_at ? "Mark as needs review" : "Mark reviewed"}
+      </button>
       <fieldset
         disabled={busy || !events.data}
         className="mb-5 space-y-3 border-t border-slate-700 pt-4"

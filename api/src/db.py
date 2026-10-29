@@ -265,6 +265,12 @@ CREATE TABLE events (
 ALTER TABLE transactions ADD COLUMN event_id INTEGER REFERENCES events(id) ON DELETE SET NULL;
 CREATE INDEX idx_transactions_event ON transactions(event_id);
 """,
+    6: """
+ALTER TABLE transactions ADD COLUMN reviewed_at TEXT;
+ALTER TABLE events ADD COLUMN settlement_people TEXT;
+ALTER TABLE recurring_streams ADD COLUMN cancelled_at TEXT;
+CREATE INDEX idx_transactions_reviewed_date ON transactions(reviewed_at, date);
+""",
 
 }
 

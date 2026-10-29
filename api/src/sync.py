@@ -25,10 +25,10 @@ def _apply_changes(
             # A posted transaction that replaces a pending one carries the
             # pending row's id — drop the stale pending row, keeping the user's
             # edits (books, category, event) made while it was pending.
-            carried = {"business_override": None, "category_override": None, "event_id": None}
+            carried = {"business_override": None, "category_override": None, "event_id": None, "reviewed_at": None}
             if t.get("pending_transaction_id"):
                 pending_row = conn.execute(
-                    "SELECT business_override, category_override, event_id FROM transactions WHERE transaction_id = ?",
+                    "SELECT business_override, category_override, event_id, reviewed_at FROM transactions WHERE transaction_id = ?",
                     (t["pending_transaction_id"],)).fetchone()
                 if pending_row:
                     carried = dict(pending_row)
@@ -41,8 +41,8 @@ def _apply_changes(
                    (transaction_id, account_id, amount, iso_currency, date, datetime,
                     authorized_date, name, merchant_name, pending, pending_transaction_id,
                     payment_channel, pfc_primary, pfc_detailed, updated_at, business_override,
-                    category_override, event_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    category_override, event_id, reviewed_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(transaction_id) DO UPDATE SET
                      account_id = excluded.account_id,
                      amount = excluded.amount,
@@ -60,7 +60,8 @@ def _apply_changes(
                      updated_at = excluded.updated_at,
                      business_override = COALESCE(transactions.business_override, excluded.business_override),
                      category_override = COALESCE(transactions.category_override, excluded.category_override),
-                     event_id = COALESCE(transactions.event_id, excluded.event_id)""",
+                     event_id = COALESCE(transactions.event_id, excluded.event_id),
+                     reviewed_at = COALESCE(transactions.reviewed_at, excluded.reviewed_at)""",
                 (
                     t["transaction_id"],
                     t["account_id"],
@@ -80,6 +81,7 @@ def _apply_changes(
                     carried["business_override"],
                     carried["category_override"],
                     carried["event_id"],
+                    carried["reviewed_at"],
                 ),
             )
         for r in removed:

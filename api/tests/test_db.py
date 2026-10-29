@@ -32,6 +32,17 @@ def test_schema_and_item_roundtrip(tmp_db):
     assert db.get_cursor(tmp_db, "item-1") is None
 
 
+def test_v6_migration_adds_review_and_settlement_columns(tmp_db):
+    with db.connect(tmp_db) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+        transaction_columns = {r[1] for r in conn.execute("PRAGMA table_info(transactions)")}
+        event_columns = {r[1] for r in conn.execute("PRAGMA table_info(events)")}
+        recurring_columns = {r[1] for r in conn.execute("PRAGMA table_info(recurring_streams)")}
+    assert {"reviewed_at"} <= transaction_columns
+    assert {"settlement_people"} <= event_columns
+    assert {"cancelled_at"} <= recurring_columns
+
+
 def test_account_upsert_idempotent(tmp_db):
     _seed_item(tmp_db)
     db.upsert_account(tmp_db, "item-1", ACCT)

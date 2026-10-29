@@ -21,6 +21,7 @@ import {
   getEvents,
   getAllTransactions,
   tagEventTransactions,
+  setEventSettlementPeople,
   Transaction,
 } from "../lib/api";
 import { addDays, dateRangeLabel, dayLabel } from "../lib/dates";
@@ -89,6 +90,7 @@ export default function EventDetail() {
       </Card>
 
       {e.by_category.length > 0 && <Breakdown e={e} />}
+      <Settlement e={e} onChanged={reload} />
 
       <Card title="Transactions">
         {txns.error ? (
@@ -159,6 +161,32 @@ export default function EventDetail() {
       )}
     </div>
   );
+}
+
+function Settlement({ e, onChanged }: { e: EventData; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const people = e.settlement?.people ?? [];
+  const names = new Map(people.map((p) => [p.id, p.name]));
+  const copy = async () => {
+    const lines = [e.name, dateRangeLabel(e.start_date, e.end_date), `Total: ${fmtUsd(e.settlement.total)}`,
+      ...people.map((p) => `${p.name}: paid ${fmtUsd(p.paid)}${p.included ? `, share ${fmtUsd(p.share)}` : " (not splitting)"}`),
+      ...e.settlement.transfers.map((t) => `${names.get(t.from_person_id)} owes ${names.get(t.to_person_id)} ${fmtUsd(t.amount)}`)];
+    const text = lines.join("\n");
+    try { await navigator.clipboard.writeText(text); } catch { const el = document.createElement("textarea"); el.value = text; document.body.append(el); el.select(); document.execCommand("copy"); el.remove(); }
+  };
+  if (!people.length) return null;
+  return <Card title="Settle up">
+    <p className="mb-3 text-xs text-slate-400">Split personal event costs equally. Business-book charges are excluded.</p>
+    <div className="space-y-2">
+      {people.map((p) => <label key={p.id} className="flex min-h-11 items-center justify-between gap-2 text-sm">
+        <span><input className="mr-2" type="checkbox" checked={p.included} disabled={busy} onChange={async () => { setBusy(true); try { await setEventSettlementPeople(e.id, people.filter((x) => x.included).map((x) => x.id).filter((id) => p.included ? id !== p.id : true).concat(p.included ? [] : [p.id])); onChanged(); } finally { setBusy(false); } }} />{p.name}</span>
+        <span className="text-slate-400">paid {fmtUsd(p.paid)} · share {p.included ? fmtUsd(p.share) : "—"}</span>
+      </label>)}
+    </div>
+    {e.settlement.business_paid !== 0 && <p className="mt-3 text-xs text-slate-400">Business books: {fmtUsd(e.settlement.business_paid)} (not split)</p>}
+    <div className="mt-3 space-y-1 text-sm">{e.settlement.transfers.length ? e.settlement.transfers.map((t, i) => <p key={i}>{names.get(t.from_person_id)} owes <strong>{names.get(t.to_person_id)} {fmtUsd(t.amount)}</strong></p>) : <p className="text-slate-400">Evenly settled.</p>}</div>
+    <button onClick={() => void copy()} className="mt-3 min-h-11 rounded-lg bg-slate-800 px-3 text-sm">Copy summary</button>
+  </Card>;
 }
 
 function BackLink() {

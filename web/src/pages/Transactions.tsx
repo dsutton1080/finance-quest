@@ -57,6 +57,7 @@ export default function Transactions() {
   const [pending, setPending] = useState(false),
     [income, setIncome] = useState(false),
     [uncategorized, setUncategorized] = useState(false),
+    [needsReview, setNeedsReview] = useState(false),
     [month, setMonth] = useState(false);
   const [showFilters, setShowFilters] = useState(false),
     [revision, setRevision] = useState(0),
@@ -122,6 +123,7 @@ export default function Transactions() {
       end,
       pending: pending ? true : undefined,
       uncategorized: uncategorized || undefined,
+      needs_review: needsReview || undefined,
       person: view,
       limit: PAGE,
     }),
@@ -137,6 +139,7 @@ export default function Transactions() {
       month,
       pending,
       uncategorized,
+      needsReview,
       view,
       today,
     ],
@@ -234,6 +237,7 @@ export default function Transactions() {
     start,
     end,
     flows,
+    needsReview,
   ].filter(Boolean).length;
   const field =
     "w-full min-w-0 rounded-lg border border-slate-700 bg-slate-800 px-2 text-base sm:text-sm";
@@ -331,6 +335,7 @@ export default function Transactions() {
           setPending(false);
           setIncome(false);
           setUncategorized(false);
+          setNeedsReview(false);
           resetPage();
         }}
       >
@@ -345,6 +350,15 @@ export default function Transactions() {
     setPage(0);
     setRevision((n) => n + 1);
   };
+  const savedFilters = JSON.parse(localStorage.getItem("fq.saved-txn-filters") || "[]") as {name: string; value: Record<string, unknown>}[];
+  const saveFilter = () => {
+    const name = window.prompt("Name this filter");
+    if (!name?.trim()) return;
+    const value = { search, accountId, category, groupedCategories, flows, start, end, pending, income, uncategorized, month, needsReview };
+    localStorage.setItem("fq.saved-txn-filters", JSON.stringify([...savedFilters.filter((x) => x.name !== name.trim()), { name: name.trim(), value }]));
+    setRevision((n) => n + 1);
+  };
+  const applyFilter = (v: Record<string, unknown>) => { setSearch(String(v.search || "")); setAccountId(String(v.accountId || "")); setCategory(String(v.category || "")); setGroupedCategories(String(v.groupedCategories || "")); setFlows(String(v.flows || "")); setStart(String(v.start || "")); setEnd(String(v.end || "")); setPending(Boolean(v.pending)); setIncome(Boolean(v.income)); setUncategorized(Boolean(v.uncategorized)); setMonth(Boolean(v.month)); setNeedsReview(Boolean(v.needsReview)); resetPage(); };
   const pull = usePullToRefresh(async () => {
     try {
       await syncNow();
@@ -393,6 +407,7 @@ export default function Transactions() {
               ["Pending", pending, setPending],
               ["Income", income, setIncome],
               ["Uncategorized", uncategorized, setUncategorized],
+              ["Needs review", needsReview, setNeedsReview],
             ] as const
           ).map(([label, active, set]) => (
             <button
@@ -407,6 +422,10 @@ export default function Transactions() {
               {label}
             </button>
           ))}
+        </div>
+        <div className="mt-2 flex items-center gap-2 overflow-x-auto pb-1">
+          <button onClick={saveFilter} className="min-h-11 shrink-0 rounded-lg px-2 text-xs text-emerald-300">Save filter</button>
+          {savedFilters.map((f) => <span key={f.name} className="flex shrink-0 items-center rounded-full bg-slate-800 text-xs"><button onClick={() => applyFilter(f.value)} className="min-h-11 px-3">{f.name}</button><button aria-label={`Delete ${f.name}`} onClick={() => { localStorage.setItem("fq.saved-txn-filters", JSON.stringify(savedFilters.filter((x) => x.name !== f.name))); setRevision((n) => n + 1); }} className="min-h-11 px-2 text-slate-400">×</button></span>)}
         </div>
         <p aria-live="polite" className="mt-1 text-xs leading-5 text-slate-300">
           {current

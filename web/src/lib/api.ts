@@ -89,6 +89,7 @@ export type Transaction = {
   flow: string | null;
   category_provenance: "override" | "rule" | "plaid" | "none";
   event_id: number | null;
+  reviewed_at: string | null;
 };
 
 export type RecurringSummary = { monthly_equivalent: number; active_count: number; unestimated_count: number };
@@ -112,7 +113,9 @@ export type RecurringStream = {
   status: "active" | "possibly_cancelled" | "due_date_unknown";
   price_increased: number;
   price_increase_pct: number | null;
-  user_status: "detected" | "confirmed" | "ignored";
+  user_status: "detected" | "confirmed" | "ignored" | "cancelled";
+  cancelled_at: string | null;
+  charged_after_cancel: boolean;
   person_id: number | null;
 };
 
@@ -194,6 +197,7 @@ export function getTransactions(params: {
   cursor?: string;
   pending?: boolean;
   uncategorized?: boolean;
+  needs_review?: boolean;
   income?: boolean;
   this_month?: boolean;
   person?: PersonScope;
@@ -232,6 +236,8 @@ export const patchCategory = (
     method: "PATCH",
     body: JSON.stringify({ category, apply_to_merchant: applyToMerchant }),
   });
+export const patchReviewed = (id: string, reviewed: boolean) =>
+  req(`/transactions/${id}/reviewed`, { method: "PATCH", body: JSON.stringify({ reviewed }) });
 
 export const putBudget = (category: string, monthlyLimit: number, person: number) =>
   req(`/budgets/${category}?person=${person}`, {
@@ -245,6 +251,8 @@ export const confirmStream = (id: string) =>
   req(`/recurring/${id}/confirm`, { method: "POST" });
 export const ignoreStream = (id: string) =>
   req(`/recurring/${id}/ignore`, { method: "POST" });
+export const cancelStream = (id: string, cancelDate?: string) =>
+  req(`/recurring/${id}/cancel`, { method: "PATCH", body: JSON.stringify({ cancel_date: cancelDate || null }) });
 
 export const createLinkToken = (itemId?: string) =>
   req<{ link_token: string; update_mode: boolean }>("/link/token", {
@@ -405,6 +413,7 @@ export type EventSummary = EventDraft & { id: number; count: number; spent: numb
 export type EventDetail = EventSummary & {
   by_category: { category: string; label: string; amount: number }[];
   by_person: { person_id: number; amount: number }[];
+  settlement: { total: number; business_paid: number; people: {id: number; name: string; color: string; paid: number; share: number; included: boolean}[]; transfers: {from_person_id: number; to_person_id: number; amount: number}[] };
 };
 export const getEvents = () => req<{ events: EventSummary[] }>("/events");
 export const getEvent = (id: number) => req<EventDetail>(`/events/${id}`);
@@ -415,3 +424,5 @@ export const tagEventTransactions = (id: number, add: string[], remove: string[]
   req(`/events/${id}/transactions`, { method: "POST", body: JSON.stringify({ add, remove }) });
 export const setTransactionEvent = (transactionId: string, eventId: number | null) =>
   req(`/transactions/${transactionId}/event`, { method: "PATCH", body: JSON.stringify({ event_id: eventId }) });
+export const setEventSettlementPeople = (id: number, people: number[]) =>
+  req(`/events/${id}/settlement-people`, { method: "PUT", body: JSON.stringify({ people }) });

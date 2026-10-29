@@ -24,7 +24,7 @@ from .books import Books
 from . import chat, db, networth
 from .categorize import PFC_PRIMARY, UNCATEGORIZED, effective_category, is_valid_category, normalize_merchant
 from .config import Settings, get_settings
-from .models import BusinessPatch, BusinessLabelPut, BudgetPut, CategoryPatch, ChatRequest, LinkExchangeRequest, LinkTokenRequest, OwnerPatch, PersonPut
+from .models import BusinessPatch, BusinessLabelPut, BudgetPut, CategoryPatch, ChatRequest, LinkExchangeRequest, LinkTokenRequest, OwnerPatch, PersonPut, ReviewedPatch, RecurringCancelPatch
 from .plaid_client import PlaidClient, PlaidError
 from .sync import sync_item
 
@@ -316,6 +316,7 @@ async def transactions(
     search: str | None = None,
     pending: bool | None = None,
     uncategorized: bool = False,
+    needs_review: bool = False,
     income: bool = False,
     this_month: bool = False,
     cursor: str | None = None,
@@ -347,6 +348,9 @@ async def transactions(
         params.extend([f"%{search}%", f"%{search}%"])
     if pending is not None:
         clauses.append("t.pending = ?"); params.append(int(pending))
+    if needs_review:
+        clauses.extend(["t.reviewed_at IS NULL", "t.date >= ?"])
+        params.append((db.local_today() - timedelta(days=30)).isoformat())
     where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
 
     with db.connect(settings.db_path) as conn:
@@ -479,6 +483,17 @@ async def patch_category(transaction_id: str, patch: CategoryPatch):
         conn.commit()
     return {"transaction_id": transaction_id, "category": patch.category,
             "applied_to_merchant": patch.apply_to_merchant}
+
+
+@app.patch("/transactions/{transaction_id}/reviewed")
+async def patch_reviewed(transaction_id: str, patch: ReviewedPatch):
+    with db.connect(get_settings().db_path) as conn:
+        cur = conn.execute("UPDATE transactions SET reviewed_at=?, updated_at=? WHERE transaction_id=?",
+                           (db.utcnow() if patch.reviewed else None, db.utcnow(), transaction_id))
+        conn.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(404, "unknown transaction")
+    return {"transaction_id": transaction_id, "reviewed": patch.reviewed}
 
 
 @app.get("/categories")
@@ -730,6 +745,12 @@ async def recurring_list(include_ignored: bool = False, person: int | None = Non
             d["display_name"] = recurring.stream_display_name(conn, d)
             d["monthly_equivalent"] = recurring.monthly_equivalent(d)
             d["status"] = data._stream_status(d, syncs.get(d["account_id"]) or oldest_sync)
+            d["charged_after_cancel"] = False
+            if d.get("user_status") == "cancelled" and d.get("cancelled_at"):
+                charges = conn.execute("SELECT merchant_name, name FROM transactions WHERE account_id=? AND pending=0 AND amount>0 AND date>?",
+                                       (d["account_id"], d["cancelled_at"])).fetchall()
+                key = normalize_merchant(d["merchant_name"])
+                d["charged_after_cancel"] = any(key == normalize_merchant(c["merchant_name"] or c["name"]) for c in charges)
     active = [d for d in out if d["is_active"] and d["user_status"] != "ignored"
               and d["status"] != "possibly_cancelled"
               and not (d.get("flow") or "").startswith("owner_")]
@@ -750,11 +771,27 @@ async def ignore_stream(stream_id: str):
     return _set_stream_status(stream_id, "ignored")
 
 
+@app.patch("/recurring/{stream_id}/cancel")
+async def cancel_stream(stream_id: str, body: RecurringCancelPatch):
+    cancel_date = body.cancel_date or db.local_today().isoformat()
+    try:
+        date.fromisoformat(cancel_date)
+    except ValueError:
+        raise HTTPException(422, "invalid cancel_date")
+    with db.connect(get_settings().db_path) as conn:
+        cur = conn.execute("UPDATE recurring_streams SET user_status='cancelled', cancelled_at=?, updated_at=? WHERE stream_id=?",
+                           (cancel_date, db.utcnow(), stream_id))
+        conn.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(404, "unknown stream")
+    return {"stream_id": stream_id, "user_status": "cancelled", "cancelled_at": cancel_date}
+
+
 def _set_stream_status(stream_id: str, status: str):
     settings = get_settings()
     with db.connect(settings.db_path) as conn:
         cur = conn.execute(
-            "UPDATE recurring_streams SET user_status = ?, updated_at = ? WHERE stream_id = ?",
+            "UPDATE recurring_streams SET user_status = ?, cancelled_at = NULL, updated_at = ? WHERE stream_id = ?",
             (status, db.utcnow(), stream_id),
         )
         conn.commit()

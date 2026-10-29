@@ -6,6 +6,7 @@ event is a second lens over the same spending. Totals are signed sums of the
 tagged transactions, so a reimbursement tagged to the event nets its cost.
 """
 from datetime import date as Date
+import json
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -48,6 +49,10 @@ class TransactionEventPatch(BaseModel):
     event_id: int | None
 
 
+class SettlementPeoplePatch(BaseModel):
+    people: list[int] = Field(default_factory=list, max_length=50)
+
+
 def require_event(conn, event_id):
     r = conn.execute('SELECT * FROM events WHERE id=?', (event_id,)).fetchone()
     if not r:
@@ -71,7 +76,49 @@ async def get_event(event_id: int):
     with db.connect(get_settings().db_path) as conn:
         event = require_event(conn, event_id)
         rows, rules = _tagged(conn, event_id), _rules(conn)
-    return summarize(event, rows, rules, detail=True)
+        people = [dict(p) for p in conn.execute('SELECT id, name, color FROM people ORDER BY id')]
+    out = summarize(event, rows, rules, detail=True)
+    included = json.loads(event['settlement_people'] or '[]')
+    household = [p for p in people if p['id'] in {r['person_id'] for r in rows if not r['is_business']}]
+    included = included or [p['id'] for p in household]
+    paid = {p['id']: 0 for p in household}
+    business_paid = 0
+    for r in rows:
+        if r['pending']:
+            continue
+        if r['is_business']:
+            business_paid += r['amount']
+        elif r['person_id'] in paid:
+            paid[r['person_id']] += r['amount']
+    total = sum(paid.values())
+    share = total / len(included) if included else 0
+    balances = [(pid, paid.get(pid, 0) - share) for pid in included]
+    creditors = [[pid, v] for pid, v in balances if v > 0.005]
+    debtors = [[pid, -v] for pid, v in balances if v < -0.005]
+    transfers = []
+    while creditors and debtors:
+        to, credit = creditors[0]; frm, debt = debtors[0]; amount = min(credit, debt)
+        transfers.append({'from_person_id': frm, 'to_person_id': to, 'amount': round(amount, 2)})
+        creditors[0][1] -= amount; debtors[0][1] -= amount
+        if creditors[0][1] < .005: creditors.pop(0)
+        if debtors[0][1] < .005: debtors.pop(0)
+    out['settlement'] = {'people': [{**p, 'paid': round(paid.get(p['id'], 0), 2), 'included': p['id'] in included,
+                                     'share': round(share if p['id'] in included else 0, 2)} for p in household],
+                         'business_paid': round(business_paid, 2), 'total': round(total, 2), 'transfers': transfers}
+    return out
+
+
+@router.put('/events/{event_id}/settlement-people')
+async def set_settlement_people(event_id: int, body: SettlementPeoplePatch):
+    with db.connect(get_settings().db_path) as conn:
+        require_event(conn, event_id)
+        known = {p[0] for p in conn.execute('SELECT id FROM people')}
+        if any(p not in known for p in body.people):
+            raise HTTPException(422, 'unknown person')
+        conn.execute('UPDATE events SET settlement_people=?, updated_at=? WHERE id=?',
+                     (json.dumps(body.people), db.utcnow(), event_id))
+        conn.commit()
+    return {'id': event_id, 'people': body.people}
 
 
 @router.post('/events', status_code=201)

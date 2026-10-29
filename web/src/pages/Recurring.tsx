@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   BUSINESS,
   confirmStream,
+  cancelStream,
   fmtUsd,
   getRecurring,
   ignoreStream,
@@ -115,6 +116,7 @@ function RecurringScope() {
               {fmtUsd(summary.monthly_equivalent)}
               <span className="text-xs text-slate-400"> /mo</span>
             </p>
+            <p className="text-xs text-slate-400">{fmtUsd(summary.monthly_equivalent * 12)} /yr</p>
           </div>
           <p className="text-xs text-slate-400">
             {summary.active_count} active
@@ -249,6 +251,13 @@ function StreamDetail({
       if (live.current) setBusy(false);
     }
   }
+  async function actCancel() {
+    const cancelDate = window.prompt("Cancel date (YYYY-MM-DD), or leave blank for today") || undefined;
+    setBusy(true); setError("");
+    try { await cancelStream(s.stream_id, cancelDate); if (live.current) onChange(); }
+    catch (e) { if (live.current) setError((e as Error).message); }
+    finally { if (live.current) setBusy(false); }
+  }
   const button =
     "min-h-11 rounded-lg bg-slate-800 px-3 text-xs font-medium hover:bg-slate-700 disabled:opacity-50";
   return (
@@ -298,6 +307,7 @@ function StreamDetail({
         {s.user_status === "confirmed" && (
           <span className="text-emerald-300">Confirmed</span>
         )}
+        {s.charged_after_cancel && <span className="rounded-full bg-red-500/10 px-2 py-1 text-red-300">Charged again after you cancelled</span>}
         {s.flow?.startsWith("owner_") && (
           <span className="text-slate-400">{s.flow.replaceAll("_", " ")}</span>
         )}
@@ -331,6 +341,7 @@ function StreamDetail({
           >
             {s.user_status === "ignored" ? "Restore" : "Ignore"}
           </button>
+          {s.user_status !== "cancelled" && <button disabled={busy} onClick={() => void actCancel()} className={`${button} text-amber-300`}>Cancelled</button>}
         </div>
       </div>
       {error && (
