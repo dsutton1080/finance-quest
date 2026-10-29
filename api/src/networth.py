@@ -95,5 +95,19 @@ def coverage(db_path: str, days: int, person_id: int | None = None, books: str =
                AND a.type IN ('depository', 'investment', 'credit', 'loan')""" + who,
             (int(books == "business"), today.isoformat(), *extra),
         ).fetchone()[0]
+    start = today - timedelta(days=days)
+    quality = []
+    if first:
+        points, accts = _account_points(db_path, days, person_id, books)
+        expected = len(accts)
+        for offset in range((today - start).days + 1):
+            day = (start + timedelta(days=offset)).isoformat()
+            if day == today.isoformat():
+                continue  # live balances are intentionally today's complete point
+            count = len(points.get(day, {}))
+            if count == 0:
+                quality.append({"date": day, "kind": "missing", "account_count": 0, "expected_account_count": expected})
+            elif count < expected:
+                quality.append({"date": day, "kind": "partial", "account_count": count, "expected_account_count": expected})
     return {"history_start": first, "as_of": today.isoformat(),
-            "window_start": (today - timedelta(days=days)).isoformat()}
+            "window_start": start.isoformat(), "snapshot_quality": quality}

@@ -1,7 +1,7 @@
 import { useBalanceVisibility } from "./lib/useBalanceVisibility";
 import { setBalancesHidden } from "./lib/display";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { NavLink, Route, Routes, Link, useLocation } from "react-router-dom";
+import { NavLink, Route, Routes, Link, useLocation, useNavigate } from "react-router-dom";
 import { BUSINESS, getItems, Item } from "./lib/api";
 import Icon, { IconName } from "./components/Icon";
 import Dashboard from "./pages/Dashboard";
@@ -43,9 +43,18 @@ export default function App() {
   const [broken, setBroken] = useState<Item[]>([]);
   const [more, setMore] = useState(false);
   const location = useLocation();
+  const navigate = useNavigate();
   const { view } = usePeople();
   const sheet = useRef<HTMLDialogElement>(null);
   const moreDismissGesture = useSheetDismissGesture(sheet, () => setMore(false));
+  const initialRoute = useRef(true);
+  useEffect(() => {
+    if (!initialRoute.current) return;
+    initialRoute.current = false;
+    if (location.pathname !== "/") return;
+    const home = localStorage.getItem("fq.homeTab");
+    if (home && ["/transactions", "/budgets", "/ask"].includes(home)) navigate(home, { replace: true });
+  }, [location.pathname, navigate]);
   useEffect(() => {
     const header = document.getElementById("app-header");
     if (!header) return;
@@ -78,12 +87,7 @@ export default function App() {
         className="sticky top-0 z-40 border-b border-slate-800 bg-slate-900/95 backdrop-blur"
       >
         <div className="mx-auto max-w-6xl px-4 py-3">
-          <Link
-            to="/"
-            className="inline-flex min-h-11 items-center text-lg font-bold text-emerald-300"
-          >
-            Finance Quest
-          </Link>
+          <div className="flex min-w-0 items-center gap-2 pr-11"><Link to="/" className="inline-flex min-h-11 shrink-0 items-center text-lg font-bold text-emerald-300">Finance Quest</Link><SyncChip /></div>
           <button aria-label={hidden ? "Show balances" : "Hide balances"} aria-pressed={hidden} onClick={() => setBalancesHidden(!hidden)} className="float-right grid min-h-11 min-w-11 place-items-center rounded-lg text-slate-300"><Icon name={hidden ? "eye-off" : "eye"} /></button>
           <nav
             aria-label="Main navigation"
@@ -254,4 +258,16 @@ export default function App() {
       </dialog>
     </div>
   );
+}
+
+function SyncChip() {
+  const [items, setItems] = useState<Item[]>([]);
+  useEffect(() => { getItems().then((r) => setItems(r.items)).catch(() => undefined); }, []);
+  const stamps = items.map((i) => i.last_sync_at && Date.parse(i.last_sync_at)).filter((x): x is number => Boolean(x && Number.isFinite(x)));
+  if (!items.length || !stamps.length) return null;
+  const age = Math.max(0, Date.now() - Math.min(...stamps));
+  const hours = Math.floor(age / 3600000);
+  const label = age < 60000 ? "Synced now" : age < 3600000 ? `Synced ${Math.floor(age / 60000)}m ago` : `Synced ${hours}h ago`;
+  const stale = age > 24 * 3600000 || items.some((i) => i.status !== "ok");
+  return <Link to="/settings" className={`min-h-11 truncate py-3 text-xs ${stale ? "text-amber-200" : "text-slate-400"}`}>{label}</Link>;
 }

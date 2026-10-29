@@ -25,6 +25,7 @@ const sections = {
   business: "Shared business",
   advanced: "Sync & snapshots",
 } as const;
+const HOME_TABS = [["/", "Dashboard"], ["/transactions", "Transactions"], ["/budgets", "Budgets"], ["/ask", "Ask"]] as const;
 type Section = keyof typeof sections;
 function MenuRow({
   section,
@@ -145,6 +146,13 @@ export default function Settings() {
       </div>
       {!section ? (
         <>
+          <SettingsPanel title="This device">
+            <label className="block text-sm font-medium" htmlFor="home-tab">Home tab</label>
+            <p className="mt-1 text-xs text-slate-400">Choose the page this device opens first.</p>
+            <select id="home-tab" defaultValue={localStorage.getItem("fq.homeTab") ?? "/"} onChange={(e) => localStorage.setItem("fq.homeTab", e.target.value)} className="mt-2 min-h-11 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 text-base">
+              {HOME_TABS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </SettingsPanel>
           <SettingsPanel>
             {error ? (
               <ReadFailure error={error} retry={retry} />

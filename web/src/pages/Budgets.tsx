@@ -19,6 +19,12 @@ import { BudgetBar } from "../components/BudgetBar";
 import BudgetTransactions from "../components/BudgetTransactions";
 import { usePeople } from "../lib/people";
 
+function paceNote(b: Budget) {
+  if (b.projected_spend == null) return null;
+  if (b.projected_exceed_date) return `On pace for ${fmtUsd(b.projected_spend)} · over by ~${new Date(`${b.projected_exceed_date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+  return `On pace for ${fmtUsd(b.projected_spend)}`;
+}
+
 function monthShift(month: string, delta: number): string {
   const [y, m] = month.split("-").map(Number);
   const d = new Date(y, m - 1 + delta, 1);
@@ -154,6 +160,7 @@ function PersonalBudgets() {
                         : undefined
                     }
                   />
+                  {paceNote(b) && <p className={`mt-1 text-xs ${b.projected_exceed_date ? "text-amber-200" : "text-slate-400"}`}>{paceNote(b)}</p>}
                 </button>
                 {!together && (
                   <BudgetControls

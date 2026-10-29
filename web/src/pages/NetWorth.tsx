@@ -56,6 +56,7 @@ export default function NetWorth() {
   const { history_start, as_of, window_start } = history ?? {};
   const pending = !history;
   const chartSeries = history?.comparable_series ?? [];
+  const quality = history?.snapshot_quality ?? [];
   const points = chartSeries.map((p) => ({ ...p, timestamp: time(p.date) }));
   const showOwner = view === null || view === BUSINESS;
   const limited =
@@ -217,6 +218,7 @@ export default function NetWorth() {
               {shortDate(time(as_of!))} · {history!.comparable_account_count} of{" "}
               {history!.current_account_count} accounts
             </p>
+            {quality.length > 0 && <p className="mt-2 text-xs text-amber-200"><i aria-hidden="true" className="mr-1 inline-block h-2 w-2 rounded-full bg-current" />Snapshot gaps: {quality.slice(0, 3).map((q) => `${shortDate(time(q.date))} ${q.kind === "partial" ? `${q.account_count}/${q.expected_account_count} accounts` : "missing"}`).join(" · ")}{quality.length > 3 ? ` · +${quality.length - 3} more` : ""}</p>}
           </>
         )}
         <div

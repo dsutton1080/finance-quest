@@ -14,6 +14,7 @@ import {
   DashboardSections,
   fmtUsd,
   getDashboard,
+  getSafeToSpend,
   liveGuard,
   refreshBalances,
   syncNow,
@@ -125,6 +126,7 @@ function DashboardScope() {
   );
   const [reloadRevision, setReloadRevision] = useState(0);
   const [syncError, setSyncError] = useState("");
+  const [safe, setSafe] = useState<Awaited<ReturnType<typeof getSafeToSpend>> | null>(null);
   const live = useRef(true);
   const generations = useRef<Partial<Record<DashboardSection, number>>>({});
   useEffect(() => {
@@ -148,6 +150,7 @@ function DashboardScope() {
       g.stop();
     };
   }, [view, reloadRevision]);
+  useEffect(() => { getSafeToSpend(view).then(setSafe).catch(() => setSafe(null)); }, [view, reloadRevision]);
   const pull = usePullToRefresh(async () => {
     setSyncError("");
     try {
@@ -225,6 +228,10 @@ function DashboardScope() {
       <div className={`pull-content ${pull.pulling ? "is-pulling" : ""} ${pull.settling ? "is-settling" : ""}`} style={{ "--pull-distance": `${pull.distance}px` } as CSSProperties}>
       {syncError && <ErrorNote message={syncError} />}
     <div className="dash-grid grid items-start gap-2 lg:grid-cols-2">
+      <section className="dash-card" aria-label="Safe to spend">
+        <div className="flex min-h-11 items-center justify-between"><h2 className="text-sm font-semibold">Safe to spend</h2><span className="text-xs text-slate-400">{safe?.fallback ? "Until month end" : "Until payday"}</span></div>
+        {safe ? <details><summary className="cursor-pointer list-none"><p className="text-3xl font-semibold text-emerald-300 tabular-nums">{fmtUsd(safe.safe_to_spend)}</p><p className="mt-1 text-xs text-slate-400">{fmtUsd(safe.per_day)}/day for {safe.days} day{safe.days === 1 ? "" : "s"}{safe.fallback ? " · no payday detected" : ""}</p></summary><div className="mt-3 border-t border-slate-800 pt-2 text-xs text-slate-400">Cash {fmtUsd(safe.cash)} − bills {fmtUsd(safe.bills_total)} − budget left {fmtUsd(safe.budget_remaining)}{safe.upcoming_bills.map((b) => <p key={`${b.merchant_name}:${b.next_due_date}`} className="mt-1">{b.merchant_name} · {b.next_due_date} · {fmtUsd(b.amount)}</p>)}</div></details> : <p className="py-2 text-sm text-slate-400">Calculating your runway…</p>}
+      </section>
       {card("hero", (d) => (
         <><Hero data={d} />{result.sections.accounts ? <BalanceFreshness accounts={result.sections.accounts.accounts} /> : <p className="py-1 text-[11px] text-slate-400">Balance update time unavailable</p>}</>
       ))}
@@ -262,6 +269,7 @@ function DashboardScope() {
                     label={`${b.label} budget`}
                     color={budgetColor(b.pct)}
                   />
+                  {b.projected_exceed_date && <p className="mt-1 text-xs text-amber-200">Heads up: on pace for {fmtUsd(b.projected_spend)} · over by ~{new Date(`${b.projected_exceed_date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</p>}
                   <p className={`mt-1 text-[11px] ${(b.pct ?? 0) >= 100 ? "text-red-300" : "text-amber-200"}`}>
                     {b.remaining < 0 ? `${fmtUsd(-b.remaining)} over` : `${b.pct}% used`}
                   </p>

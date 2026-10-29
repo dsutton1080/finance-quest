@@ -124,7 +124,10 @@ export type Budget = {
   remaining: number;
   pct: number | null;
   by_person: { person_id: number; monthly_limit: number }[] | null;
+  projected_spend: number | null;
+  projected_exceed_date: string | null;
 };
+export type SafeToSpend = { payday: string | null; through: string; fallback: boolean; cash: number; upcoming_bills: { merchant_name: string; next_due_date: string; amount: number }[]; bills_total: number; budget_remaining: number; safe_to_spend: number; days: number; per_day: number };
 
 export type Category = { code: string; label: string; month_spend: number };
 
@@ -161,11 +164,12 @@ export const getItems = () => req<{ items: Item[] }>("/items");
 export const getCategories = (person: PersonScope = null) =>
   req<{ categories: Category[] }>(scoped("/categories", person));
 export const getNetWorth = (days: number, person: PersonScope = null) =>
-  req<{ series: NetWorthPoint[]; history_start: string | null; as_of: string; window_start: string; comparable_series: NetWorthPoint[]; coverage_changes: { date: string; note: string; kind: string }[]; comparable_account_count: number; current_account_count: number; comparable_change: number | null; comparison_note: string }>(scoped(`/networth?days=${days}`, person));
+  req<{ series: NetWorthPoint[]; history_start: string | null; as_of: string; window_start: string; snapshot_quality: { date: string; kind: "missing" | "partial"; account_count: number; expected_account_count: number }[]; comparable_series: NetWorthPoint[]; coverage_changes: { date: string; note: string; kind: string }[]; comparable_account_count: number; current_account_count: number; comparable_change: number | null; comparison_note: string }>(scoped(`/networth?days=${days}`, person));
 export const getBudgets = (month?: string, person: PersonScope = null) =>
   req<{ month: string; budgets: Budget[]; unbudgeted_spend: number }>(
     scoped(`/budgets${month ? `?month=${month}` : ""}`, person),
   );
+export const getSafeToSpend = (person: PersonScope = null) => req<SafeToSpend>(scoped("/safe-to-spend", person));
 export const getRecurring = (includeIgnored = false, person: PersonScope = null) =>
   req<{ streams: RecurringStream[]; summary: RecurringSummary }>(
     scoped(`/recurring?include_ignored=${includeIgnored}`, person),

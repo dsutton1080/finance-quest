@@ -7,7 +7,8 @@ import logging
 import os
 import sqlite3
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, timedelta
+import calendar
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query
@@ -524,6 +525,19 @@ def _month_spend(db_path: str, month: str, person_id: int | None = None, books: 
     return spend
 
 
+def _budget_pace(spent: float, limit: float, today: date) -> tuple[float | None, str | None]:
+    """A deliberately quiet estimate: the first three calendar days are noise."""
+    if today.day <= 3 or not limit:
+        return None, None
+    days = calendar.monthrange(today.year, today.month)[1]
+    projected = round(spent / today.day * days, 2)
+    if projected <= limit or spent <= 0:
+        return projected, None
+    daily = spent / today.day
+    exceed = min(days, max(today.day, int(limit / daily) + 1))
+    return projected, today.replace(day=exceed).isoformat()
+
+
 @app.get("/budgets")
 async def budgets(month: str | None = None, person: int | None = None, books: Books = "personal"):
     """One person's budgets vs their spending, or (no person) every category's
@@ -553,6 +567,8 @@ async def budgets(month: str | None = None, person: int | None = None, books: Bo
     budgeted = []
     for r in rows:
         spent = round(spend.get(r["category"], 0.0), 2)
+        is_current = month == db.local_today().isoformat()[:7]
+        projected, projected_exceed_date = _budget_pace(spent, r["monthly_limit"], db.local_today()) if is_current else (None, None)
         budgeted.append({
             "category": r["category"],
             "label": PFC_PRIMARY.get(r["category"], r["category"]),
@@ -561,10 +577,55 @@ async def budgets(month: str | None = None, person: int | None = None, books: Bo
             "remaining": round(r["monthly_limit"] - spent, 2),
             "pct": round(spent / r["monthly_limit"] * 100, 1) if r["monthly_limit"] else None,
             "by_person": split.get(r["category"]),
+            "projected_spend": projected,
+            "projected_exceed_date": projected_exceed_date,
         })
     budgeted_cats = {b["category"] for b in budgeted}
     unbudgeted = round(sum(v for c, v in spend.items() if c not in budgeted_cats), 2)
     return {"month": month, "person": person, "budgets": budgeted, "unbudgeted_spend": unbudgeted}
+
+
+@app.get("/safe-to-spend")
+async def safe_to_spend(person: int | None = None, books: Books = "personal"):
+    """Cash after known bills and the unspent portion of this month's budgets."""
+    settings = get_settings()
+    person = _person(settings, person)
+    today = db.local_today()
+    month = today.isoformat()[:7]
+    end_of_month = today.replace(day=calendar.monthrange(today.year, today.month)[1])
+    who = "" if person is None or books == "business" else " AND a.person_id = ?"
+    params = (int(books == "business"),) + (() if person is None or books == "business" else (person,))
+    with db.connect(settings.db_path) as conn:
+        cash = conn.execute("SELECT COALESCE(SUM(COALESCE(a.available_balance,a.current_balance)),0) FROM accounts a WHERE a.hidden=0 AND a.is_business=? AND a.type='depository'" + who, params).fetchone()[0]
+        # Payday is inferred from the two most recent income deposits.  Require a
+        # plausible repeating gap before making a promise about a date.
+        income = [date.fromisoformat(r[0]) for r in conn.execute(
+            "SELECT t.date FROM transactions t JOIN accounts a USING(account_id) WHERE t.pending=0 AND t.amount<0 AND a.is_business=?" + who + " ORDER BY t.date DESC LIMIT 6", params)]
+        payday = None
+        if len(income) >= 2:
+            gap = (income[0] - income[1]).days
+            if 6 <= gap <= 33:
+                payday = income[0] + timedelta(days=gap)
+                while payday <= today:
+                    payday += timedelta(days=gap)
+        cutoff = payday or end_of_month
+        bills = [dict(r) for r in conn.execute(
+            """SELECT r.merchant_name,r.next_due_date,COALESCE(r.last_amount,r.average_amount) amount
+               FROM recurring_streams r JOIN accounts a ON a.account_id=r.account_id
+               WHERE r.is_active=1 AND r.user_status!='ignored' AND r.next_due_date>? AND r.next_due_date<=?
+                 AND COALESCE(r.last_amount,r.average_amount)>0 AND a.is_business=?""" + who + " ORDER BY r.next_due_date",
+            (today.isoformat(), cutoff.isoformat(), int(books == "business"), *(() if person is None or books == "business" else (person,))) )]
+    spend = _month_spend(settings.db_path, month, person, books)
+    with db.connect(settings.db_path) as conn:
+        if books == "business": budget_remaining = 0
+        elif person is None:
+            budget_remaining = sum(max(0, r["monthly_limit"] - spend.get(r["category"], 0)) for r in conn.execute("SELECT category,SUM(monthly_limit) monthly_limit FROM budgets GROUP BY category"))
+        else:
+            budget_remaining = sum(max(0, r["monthly_limit"] - spend.get(r["category"], 0)) for r in conn.execute("SELECT category,monthly_limit FROM budgets WHERE person_id=?", (person,)))
+    bills_total = round(sum(r["amount"] for r in bills), 2)
+    days = max(1, (cutoff - today).days)
+    safe = round(cash - bills_total - budget_remaining, 2)
+    return {"as_of": today.isoformat(), "payday": payday.isoformat() if payday else None, "through": cutoff.isoformat(), "fallback": payday is None, "cash": round(cash, 2), "upcoming_bills": bills, "bills_total": bills_total, "budget_remaining": round(budget_remaining, 2), "safe_to_spend": safe, "days": days, "per_day": round(safe / days, 2)}
 
 
 @app.put("/budgets/{category}")

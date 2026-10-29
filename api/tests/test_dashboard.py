@@ -108,6 +108,32 @@ async def test_hero_unknown_available_and_consistent_account_growth(client, seed
     assert hero['cash_balance'] is None and hero['missing_balance_count'] == 1
 
 
+async def test_safe_to_spend_and_budget_pace_are_scoped(client, seeded, monkeypatch):
+    monkeypatch.setattr(db, 'local_today', lambda: date(2026, 6, 15))
+    with db.connect(seeded) as c:
+        c.execute("UPDATE accounts SET current_balance=500, available_balance=450 WHERE account_id='personal'")
+        c.execute("UPDATE budgets SET monthly_limit=100 WHERE person_id=1")
+        c.execute("UPDATE recurring_streams SET is_active=1,user_status='detected',next_due_date='2026-06-20',last_amount=25 WHERE account_id='personal'")
+        c.execute("INSERT INTO transactions(transaction_id,account_id,amount,date,name,pending,updated_at) VALUES ('pay1','personal',-1000,'2026-06-01','Paycheck',0,'x'),('pay2','personal',-1000,'2026-05-18','Paycheck',0,'x')")
+        c.commit()
+    safe = (await client.get('/safe-to-spend?person=1')).json()
+    assert safe['cash'] == 450
+    assert safe['payday'] == '2026-06-29'
+    assert safe['bills_total'] == 25
+    budgets = (await client.get('/budgets?person=1&month=2026-06')).json()['budgets']
+    assert all('projected_spend' in b and 'projected_exceed_date' in b for b in budgets)
+
+
+async def test_networth_reports_missing_and_partial_snapshot_days(client, seeded, monkeypatch):
+    monkeypatch.setattr(db, 'local_today', lambda: date(2026, 6, 10))
+    with db.connect(seeded) as c:
+        c.execute("INSERT INTO balance_snapshots(account_id,snapshot_date,current_balance,taken_at) VALUES ('personal','2026-06-08',100,'x')")
+        c.commit()
+    quality = (await client.get('/networth?days=3')).json()['snapshot_quality']
+    assert any(q['date'] == '2026-06-08' and q['kind'] == 'partial' for q in quality)
+    assert any(q['kind'] == 'missing' for q in quality)
+
+
 @pytest.mark.parametrize('today', [date(2026,1,1), date(2026,3,1), date(2028,2,29)])
 async def test_calendar_month_boundaries(client, seeded, monkeypatch, today):
     monkeypatch.setattr(db, 'local_today', lambda:today)
