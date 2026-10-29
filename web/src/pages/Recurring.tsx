@@ -232,6 +232,10 @@ function StreamDetail({
   useBalanceVisibility();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [showCancel, setShowCancel] = useState(false);
+  const [cancelDate, setCancelDate] = useState(
+    () => new Date().toLocaleDateString("en-CA"),
+  );
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -252,7 +256,6 @@ function StreamDetail({
     }
   }
   async function actCancel() {
-    const cancelDate = window.prompt("Cancel date (YYYY-MM-DD), or leave blank for today") || undefined;
     setBusy(true); setError("");
     try { await cancelStream(s.stream_id, cancelDate); if (live.current) onChange(); }
     catch (e) { if (live.current) setError((e as Error).message); }
@@ -341,13 +344,34 @@ function StreamDetail({
           >
             {s.user_status === "ignored" ? "Restore" : "Ignore"}
           </button>
-          {s.user_status !== "cancelled" && <button disabled={busy} onClick={() => void actCancel()} className={`${button} text-amber-300`}>Cancelled</button>}
+          {s.user_status === "cancelled" ? (
+            <button disabled={busy} onClick={() => void act(false)} className={`${button} text-emerald-300`}>Mark active</button>
+          ) : <button disabled={busy} onClick={() => setShowCancel(true)} className={`${button} text-amber-300`}>Cancelled</button>}
         </div>
       </div>
       {error && (
         <p role="alert" className="text-xs text-red-300">
           {error}
         </p>
+      )}
+      {showCancel && (
+        <Sheet title="Cancel subscription" onClose={() => !busy && setShowCancel(false)}>
+          <div className="space-y-4">
+            <label className="block text-sm text-slate-300">
+              Cancellation date
+              <input
+                type="date"
+                value={cancelDate}
+                onChange={(e) => setCancelDate(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 text-base"
+              />
+            </label>
+            <div className="flex gap-2">
+              <button disabled={busy} onClick={() => setShowCancel(false)} className={`${button} flex-1`}>Cancel</button>
+              <button disabled={busy} onClick={() => void actCancel()} className="min-h-11 flex-1 rounded-lg bg-amber-700 px-3 text-sm font-medium disabled:opacity-50">Confirm cancellation</button>
+            </div>
+          </div>
+        </Sheet>
       )}
     </div>
   );

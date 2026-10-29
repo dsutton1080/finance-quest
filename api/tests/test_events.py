@@ -67,6 +67,37 @@ async def test_event_totals_net_reimbursements_and_exclude_pending(client, seede
     assert [x["net"] for x in listed] == [975.55]
 
 
+async def test_settlement_includes_non_payers_by_default_and_can_exclude_them(client, seeded):
+    eid = await _make(client, seeded, ("flight",))
+    settlement = (await client.get(f"/events/{eid}")).json()["settlement"]
+    assert [(p["name"], p["paid"], p["share"], p["included"]) for p in settlement["people"]] == [
+        ("User 1", 400.0, 200.0, True),
+        ("User 2", 0, 200.0, True),
+    ]
+    assert settlement["transfers"] == [{"from_person_id": 2, "to_person_id": 1, "amount": 200.0}]
+
+    assert (await client.put(f"/events/{eid}/settlement-people", json={"people": [1]})).status_code == 200
+    settlement = (await client.get(f"/events/{eid}")).json()["settlement"]
+    assert [(p["name"], p["included"], p["share"]) for p in settlement["people"]] == [
+        ("User 1", True, 400.0),
+        ("User 2", False, 0),
+    ]
+    assert settlement["transfers"] == []
+
+
+async def test_settlement_minimizes_transfers_for_three_people(client, seeded):
+    with db.connect(seeded) as c:
+        c.execute("INSERT INTO people (id, name, color, created_at) VALUES (3, 'Alex', '#123456', 'x')")
+        c.commit()
+    eid = await _make(client, seeded, ("flight",))
+    settlement = (await client.get(f"/events/{eid}")).json()["settlement"]
+    assert [(p["id"], p["share"]) for p in settlement["people"]] == [(1, 133.33), (2, 133.33), (3, 133.33)]
+    assert settlement["transfers"] == [
+        {"from_person_id": 2, "to_person_id": 1, "amount": 133.33},
+        {"from_person_id": 3, "to_person_id": 1, "amount": 133.33},
+    ]
+
+
 async def test_transactions_filter_by_event_spans_books(client, seeded):
     eid = await _make(client, seeded)
     r = (await client.get(f"/transactions?event_id={eid}")).json()

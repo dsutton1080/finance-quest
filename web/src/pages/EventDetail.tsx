@@ -178,8 +178,8 @@ function Settlement({ e, onChanged }: { e: EventData; onChanged: () => void }) {
   return <Card title="Settle up">
     <p className="mb-3 text-xs text-slate-400">Split personal event costs equally. Business-book charges are excluded.</p>
     <div className="space-y-2">
-      {people.map((p) => <label key={p.id} className="flex min-h-11 items-center justify-between gap-2 text-sm">
-        <span><input className="mr-2" type="checkbox" checked={p.included} disabled={busy} onChange={async () => { setBusy(true); try { await setEventSettlementPeople(e.id, people.filter((x) => x.included).map((x) => x.id).filter((id) => p.included ? id !== p.id : true).concat(p.included ? [] : [p.id])); onChanged(); } finally { setBusy(false); } }} />{p.name}</span>
+      {people.map((p) => <label key={p.id} className="flex min-h-11 cursor-pointer items-center justify-between gap-2 text-sm">
+        <span className="flex min-h-11 items-center"><input className="mr-2 size-5" type="checkbox" checked={p.included} disabled={busy} onChange={async () => { setBusy(true); try { await setEventSettlementPeople(e.id, people.filter((x) => x.included).map((x) => x.id).filter((id) => p.included ? id !== p.id : true).concat(p.included ? [] : [p.id])); onChanged(); } finally { setBusy(false); } }} />{p.name}</span>
         <span className="text-slate-400">paid {fmtUsd(p.paid)} · share {p.included ? fmtUsd(p.share) : "—"}</span>
       </label>)}
     </div>

@@ -232,11 +232,16 @@ export default function Transactions() {
     return [...grouped];
   }, [current]);
   const activeFilters = [
+    search,
     accountId,
     category || groupedCategories,
     start,
     end,
     flows,
+    pending,
+    income,
+    uncategorized,
+    month,
     needsReview,
   ].filter(Boolean).length;
   const field =
@@ -359,6 +364,10 @@ export default function Transactions() {
     setRevision((n) => n + 1);
   };
   const applyFilter = (v: Record<string, unknown>) => { setSearch(String(v.search || "")); setAccountId(String(v.accountId || "")); setCategory(String(v.category || "")); setGroupedCategories(String(v.groupedCategories || "")); setFlows(String(v.flows || "")); setStart(String(v.start || "")); setEnd(String(v.end || "")); setPending(Boolean(v.pending)); setIncome(Boolean(v.income)); setUncategorized(Boolean(v.uncategorized)); setMonth(Boolean(v.month)); setNeedsReview(Boolean(v.needsReview)); resetPage(); };
+  const deleteFilter = (name: string) => {
+    localStorage.setItem("fq.saved-txn-filters", JSON.stringify(savedFilters.filter((x) => x.name !== name)));
+    setRevision((n) => n + 1);
+  };
   const pull = usePullToRefresh(async () => {
     try {
       await syncNow();
@@ -419,13 +428,10 @@ export default function Transactions() {
               }}
               className={`shrink-0 rounded-full border px-3 text-xs ${active ? "border-emerald-300 bg-emerald-500/15 text-emerald-200" : "border-slate-700 text-slate-300"}`}
             >
-              {label}
+              {label}{label === "Needs review" && needsReview && current ? <span className="ml-1 rounded-full bg-slate-700 px-1.5 py-0.5 text-xs tabular-nums">{current.summary.count}</span> : null}
             </button>
           ))}
-        </div>
-        <div className="mt-2 flex items-center gap-2 overflow-x-auto pb-1">
-          <button onClick={saveFilter} className="min-h-11 shrink-0 rounded-lg px-2 text-xs text-emerald-300">Save filter</button>
-          {savedFilters.map((f) => <span key={f.name} className="flex shrink-0 items-center rounded-full bg-slate-800 text-xs"><button onClick={() => applyFilter(f.value)} className="min-h-11 px-3">{f.name}</button><button aria-label={`Delete ${f.name}`} onClick={() => { localStorage.setItem("fq.saved-txn-filters", JSON.stringify(savedFilters.filter((x) => x.name !== f.name))); setRevision((n) => n + 1); }} className="min-h-11 px-2 text-slate-400">×</button></span>)}
+          {savedFilters.map((f) => <button key={f.name} onClick={() => applyFilter(f.value)} className="min-h-11 shrink-0 rounded-full border border-slate-700 px-3 text-xs text-slate-300">{f.name}</button>)}
         </div>
         <p aria-live="polite" className="mt-1 text-xs leading-5 text-slate-300">
           {current
@@ -583,6 +589,8 @@ export default function Transactions() {
       {mobile && showFilters && (
         <Sheet title="Filters" onClose={() => setShowFilters(false)}>
           {filters}
+          {activeFilters > 0 && <button onClick={saveFilter} className="mt-4 min-h-11 w-full rounded-lg bg-slate-800 px-3 text-sm text-emerald-300">Save current filters</button>}
+          {savedFilters.length > 0 && <div className="mt-4 space-y-2"><p className="text-xs font-medium text-slate-400">Saved filters</p>{savedFilters.map((f) => <div key={f.name} className="flex min-h-11 items-center justify-between gap-2 rounded-lg bg-slate-800 px-3 text-sm"><button onClick={() => { applyFilter(f.value); setShowFilters(false); }} className="min-h-11 flex-1 text-left">{f.name}</button><button aria-label={`Delete ${f.name}`} onClick={() => deleteFilter(f.name)} className="min-h-11 px-2 text-slate-400">Delete</button></div>)}</div>}
           <button
             className="mt-4 w-full rounded-lg bg-emerald-700 px-4"
             onClick={() => setShowFilters(false)}

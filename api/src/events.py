@@ -76,11 +76,16 @@ async def get_event(event_id: int):
     with db.connect(get_settings().db_path) as conn:
         event = require_event(conn, event_id)
         rows, rules = _tagged(conn, event_id), _rules(conn)
+        # People are the household roster, rather than just people with a tagged
+        # charge. This lets someone who paid nothing take part in the split.
         people = [dict(p) for p in conn.execute('SELECT id, name, color FROM people ORDER BY id')]
     out = summarize(event, rows, rules, detail=True)
-    included = json.loads(event['settlement_people'] or '[]')
-    household = [p for p in people if p['id'] in {r['person_id'] for r in rows if not r['is_business']}]
-    included = included or [p['id'] for p in household]
+    household = people
+    # NULL means no preference has been saved, so start with the whole household.
+    # An empty JSON array is an intentional selection of nobody.
+    included = (json.loads(event['settlement_people'])
+                if event['settlement_people'] is not None
+                else [p['id'] for p in household])
     paid = {p['id']: 0 for p in household}
     business_paid = 0
     for r in rows:
