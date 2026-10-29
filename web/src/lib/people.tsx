@@ -1,4 +1,4 @@
-import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { BUSINESS, getAppSettings, getPeople, Person, PersonScope } from "./api";
 
 // Same model as the fasting app: each device remembers whose it is ("me",
@@ -111,8 +111,7 @@ export function PersonTabs() {
   const tab = (key: string, active: boolean, onClick: () => void, dot: ReactNode, label: string) => (
     <button
       key={key}
-      role="tab"
-      aria-selected={active}
+      aria-pressed={active}
       onClick={onClick}
       className={`flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1 rounded-full border px-1 py-2 text-xs font-medium sm:flex-none sm:px-4 sm:text-sm ${
         active ? "border-slate-100 bg-slate-100 text-slate-900" : "border-slate-700 text-slate-300 hover:bg-slate-800"
@@ -123,7 +122,7 @@ export function PersonTabs() {
     </button>
   );
   return (
-    <div role="tablist" aria-label="Whose finances" className="flex gap-1 sm:gap-2">
+    <div role="group" aria-label="Whose finances" className="flex gap-1 sm:gap-2">
       {ordered.map((p) =>
         tab(String(p.id), view === p.id, () => setView(p.id),
           <i className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: p.color }} />, p.name))}
@@ -139,11 +138,28 @@ export function PersonTabs() {
 /** First visit on a device: who is this phone for? */
 export function PersonPicker() {
   const { people, loaded, me, setMe } = usePeople();
-  if (!loaded || me != null || people.length < 2) return null;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const open = loaded && me == null && people.length >= 2;
+  useEffect(() => {
+    const el = dialog.current;
+    if (!el) return;
+    if (open && !el.open) el.showModal();
+    if (!open && el.open) el.close();
+    if (open) el.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [open]);
+  if (!loaded || people.length < 2) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-4 sm:items-center">
-      <div role="dialog" aria-modal="true" aria-labelledby="pickerTitle"
-        className="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-5">
+      <dialog ref={dialog} aria-labelledby="pickerTitle" onCancel={(e) => e.preventDefault()}
+        onKeyDown={(e) => {
+          if (e.key !== "Tab") return;
+          const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not([disabled])"));
+          const first = buttons[0], last = buttons[buttons.length - 1];
+          if (first && last && ((e.shiftKey && document.activeElement === first) || (!e.shiftKey && document.activeElement === last))) {
+            e.preventDefault();
+            (e.shiftKey ? last : first).focus();
+          }
+        }}
+        className="fixed inset-x-4 bottom-4 m-0 w-auto max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-5 text-slate-100 backdrop:bg-black/60 sm:inset-x-0 sm:bottom-auto sm:top-1/2 sm:mx-auto sm:-translate-y-1/2">
         <h2 id="pickerTitle" className="text-lg font-semibold">Who's using this device?</h2>
         <p className="mt-1 text-sm text-slate-400">
           It'll open on your tab. You can still see everyone's, and change this in Settings.
@@ -159,7 +175,6 @@ export function PersonPicker() {
             </button>
           ))}
         </div>
-      </div>
-    </div>
+      </dialog>
   );
 }

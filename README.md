@@ -179,6 +179,9 @@ docker run --rm -v "$PWD/api":/app -w /app \
   category rules, recurring statuses and chat history; transactions re-sync
   from Plaid on a fresh start.
 - Keep :8441 LAN-only (UFW); the API has no authentication of its own.
+- Browser writes are accepted only from the same hostname (the web app on its
+  other port) or comma-separated origins in `ALLOWED_ORIGINS`. Requests without
+  an `Origin` header, including the scheduled localhost `curl` jobs, are allowed.
 
 ## Recurring and net-worth history
 

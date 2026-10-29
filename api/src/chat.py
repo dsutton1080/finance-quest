@@ -16,7 +16,6 @@ import logging
 import os
 import sys
 import typing
-from datetime import date
 from pathlib import Path
 from typing import Any, AsyncIterator
 
@@ -101,7 +100,7 @@ def system_prompt(asker: str | None, viewing: str) -> str:
                      "they override your own assumptions):\n" + notes)
     who = (f"The person asking is {asker}." if asker
            else "The person asking hasn't said who they are; if they say I/my/me, ask whether they are User 1 or User 2.")
-    parts.append(f"Today is {date.today().isoformat()}. This chat is in the Finance Quest web app. {who} "
+    parts.append(f"Today is {db.local_today().isoformat()}. This chat is in the Finance Quest web app. {who} "
                  f"They are currently looking at the {viewing} view. Format answers in Markdown; "
                  "use short tables for lists of numbers.")
     return "\n\n".join(parts)

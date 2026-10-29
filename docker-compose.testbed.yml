@@ -27,6 +27,7 @@ services:
       PLAID_SECRET_SANDBOX: test-secret
       PLAID_ENV: sandbox
       ALLOW_PRODUCTION_LINK: "0"
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
       LLM_BASE_URL: http://invalid.test/v1
       LLM_MODEL: test-model
 

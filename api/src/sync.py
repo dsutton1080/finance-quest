@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import date
 from typing import Any
 
 from . import db, recurring
@@ -134,7 +133,7 @@ async def sync_item(pc: PlaidClient, db_path: str, item: dict[str, Any]) -> dict
         recurring_response = await pc.recurring_get(token)
     except PlaidError as e:
         logger.info("recurring/get unavailable for %s (%s); using heuristic", item_id, e.error_code)
-    streams = recurring.refresh_for_item(db_path, item_id, recurring_response, date.today())
+    streams = recurring.refresh_for_item(db_path, item_id, recurring_response, db.local_today())
 
     logger.info("Synced %s: +%d ~%d -%d txns, %d streams",
                 item_id, len(added), len(modified), len(removed), streams)

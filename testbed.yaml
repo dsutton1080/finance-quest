@@ -9,6 +9,7 @@ compose:
   primary: web
   env:
     VITE_API_BASE_URL: "{apps.api.url}"
+    ALLOWED_ORIGINS: "{apps.web.url}"
 
 tests:
   api:

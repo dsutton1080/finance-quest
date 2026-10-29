@@ -4,12 +4,14 @@ import json
 import csv
 import io
 import logging
+import os
 import sqlite3
 from contextlib import asynccontextmanager
 from datetime import date
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
@@ -49,12 +51,61 @@ class APIGZipMiddleware(GZipMiddleware):
 
 
 app.add_middleware(APIGZipMiddleware, minimum_size=512, compresslevel=6)
+
+
+def _allowed_origin(origin: str, host: str | None) -> bool:
+    """Allow this API's hostname (on any port) plus explicit trusted origins."""
+    parsed = urlsplit(origin)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return False
+    configured = {value.strip().rstrip("/") for value in os.environ.get("ALLOWED_ORIGINS", "").split(",") if value.strip()}
+    if origin.rstrip("/") in configured:
+        return True
+    return parsed.hostname == urlsplit(f"//{host or ''}").hostname
+
+
+class OriginProtectionMiddleware:
+    """CORS for LAN aliases, and reject cross-site writes before route handling."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = {key.decode().lower(): value.decode() for key, value in scope["headers"]}
+        origin = headers.get("origin")
+        allowed = bool(origin and _allowed_origin(origin, headers.get("host")))
+        method = scope["method"]
+        if origin and method not in {"GET", "HEAD", "OPTIONS"} and not allowed:
+            await JSONResponse({"detail": "cross-origin writes are not allowed"}, status_code=403)(scope, receive, send)
+            return
+        if method == "OPTIONS" and headers.get("access-control-request-method") and allowed:
+            requested_headers = headers.get("access-control-request-headers")
+            response_headers = {"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT", "Vary": "Origin"}
+            if requested_headers:
+                response_headers["Access-Control-Allow-Headers"] = requested_headers
+            await Response(status_code=200, headers=response_headers)(scope, receive, send)
+            return
+
+        async def send_with_cors(message):
+            if allowed and message["type"] == "http.response.start":
+                message.setdefault("headers", []).extend([
+                    (b"access-control-allow-origin", origin.encode()),
+                    (b"vary", b"Origin"),
+                ])
+            await send(message)
+
+        await self.app(scope, receive, send_with_cors)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[],
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(OriginProtectionMiddleware)
 
 
 def _person(settings: Settings, person: int | None) -> int | None:
@@ -207,10 +258,14 @@ async def refresh_balances():
 @app.post("/snapshot")
 async def snapshot():
     settings = get_settings()
-    today = date.today().isoformat()
+    today = db.local_today().isoformat()
     refreshed = await refresh_balances()
+    refreshed_ids = {result["item_id"] for result in refreshed["results"] if result["status"] == "ok"}
+    skipped_ids = {result["item_id"] for result in refreshed["results"] if result["status"] != "ok"}
     count = 0
     for acct in db.get_accounts(settings.db_path):
+        if acct["item_id"] not in refreshed_ids:
+            continue
         db.upsert_snapshot(
             settings.db_path,
             account_id=acct["account_id"],
@@ -221,7 +276,8 @@ async def snapshot():
             currency=acct["currency"] or "USD",
         )
         count += 1
-    return {"snapshot_date": today, "accounts": count, "refresh": refreshed["results"]}
+    return {"snapshot_date": today, "accounts": count, "skipped_item_ids": sorted(skipped_ids),
+            "skipped_items": len(skipped_ids), "refresh": refreshed["results"]}
 
 
 # ---------- accounts / transactions ----------
@@ -425,7 +481,7 @@ async def patch_category(transaction_id: str, patch: CategoryPatch):
 @app.get("/categories")
 async def categories(person: int | None = None, books: Books = "personal"):
     settings = get_settings()
-    month = date.today().isoformat()[:7]
+    month = db.local_today().isoformat()[:7]
     spend = _month_spend(settings.db_path, month, _person(settings, person), books)
     return {
         "categories": [
@@ -473,7 +529,7 @@ async def budgets(month: str | None = None, person: int | None = None, books: Bo
     """One person's budgets vs their spending, or (no person) every category's
     limits summed across people vs everyone's spending, with a per-person split."""
     settings = get_settings()
-    month = month or date.today().isoformat()[:7]
+    month = month or db.local_today().isoformat()[:7]
     person = _person(settings, person)
     spend = _month_spend(settings.db_path, month, person, books)
     if books == "business":
