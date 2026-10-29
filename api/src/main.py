@@ -9,6 +9,8 @@ import sqlite3
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 import calendar
+from collections import Counter
+from statistics import median
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query
@@ -593,28 +595,52 @@ async def safe_to_spend(person: int | None = None, books: Books = "personal"):
     today = db.local_today()
     month = today.isoformat()[:7]
     end_of_month = today.replace(day=calendar.monthrange(today.year, today.month)[1])
-    who = "" if person is None or books == "business" else " AND a.person_id = ?"
-    params = (int(books == "business"),) + (() if person is None or books == "business" else (person,))
+    account_rows = db.get_accounts(
+        settings.db_path, include_hidden=False,
+        person_id=None if books == "business" else person,
+    )
+    account_ids = [a["account_id"] for a in account_rows if bool(a["is_business"]) == (books == "business")]
+    data, cfg = _finance_data()
     with db.connect(settings.db_path) as conn:
-        cash = conn.execute("SELECT COALESCE(SUM(COALESCE(a.available_balance,a.current_balance)),0) FROM accounts a WHERE a.hidden=0 AND a.is_business=? AND a.type='depository'" + who, params).fetchone()[0]
-        # Payday is inferred from the two most recent income deposits.  Require a
-        # plausible repeating gap before making a promise about a date.
-        income = [date.fromisoformat(r[0]) for r in conn.execute(
-            "SELECT t.date FROM transactions t JOIN accounts a USING(account_id) WHERE t.pending=0 AND t.amount<0 AND a.is_business=?" + who + " ORDER BY t.date DESC LIMIT 6", params)]
+        classified = data.load_classified(
+            conn, cfg, (today - timedelta(days=120)).isoformat(), today.isoformat(), person, books,
+        )
+        deposits: dict[date, float] = {}
+        for txn in classified:
+            if txn["flow"] == "income":
+                deposit_date = date.fromisoformat(txn["date"])
+                deposits[deposit_date] = deposits.get(deposit_date, 0) - txn["amount"]
+        typical_deposit = median(deposits.values()) if deposits else 0
+        paydays = sorted(day for day, amount in deposits.items() if amount >= typical_deposit * .25)
+        recent_paydays = paydays[-6:]
+        gaps = [(later - earlier).days for earlier, later in zip(recent_paydays, recent_paydays[1:])]
+        gaps = [gap for gap in gaps if 6 <= gap <= 33]
         payday = None
-        if len(income) >= 2:
-            gap = (income[0] - income[1]).days
-            if 6 <= gap <= 33:
-                payday = income[0] + timedelta(days=gap)
+        if len(paydays) >= 3 and len(gaps) >= 2:
+            typical_gap = round(median(gaps))
+            if all(abs(gap - typical_gap) <= 3 for gap in gaps):
+                most_common_gap, count = Counter(gaps).most_common(1)[0]
+                gap = most_common_gap if count > 1 else typical_gap
+                payday = paydays[-1] + timedelta(days=gap)
                 while payday <= today:
                     payday += timedelta(days=gap)
         cutoff = payday or end_of_month
-        bills = [dict(r) for r in conn.execute(
-            """SELECT r.merchant_name,r.next_due_date,COALESCE(r.last_amount,r.average_amount) amount
-               FROM recurring_streams r JOIN accounts a ON a.account_id=r.account_id
-               WHERE r.is_active=1 AND r.user_status!='ignored' AND r.next_due_date>? AND r.next_due_date<=?
-                 AND COALESCE(r.last_amount,r.average_amount)>0 AND a.is_business=?""" + who + " ORDER BY r.next_due_date",
-            (today.isoformat(), cutoff.isoformat(), int(books == "business"), *(() if person is None or books == "business" else (person,))) )]
+        cash = sum(
+            (a["available_balance"] if a["available_balance"] is not None else a["current_balance"]) or 0
+            for a in account_rows if a["account_id"] in account_ids and a["type"] == "depository"
+        )
+        if account_ids:
+            placeholders = ",".join("?" for _ in account_ids)
+            bills = [dict(r) for r in conn.execute(
+                f"""SELECT merchant_name,next_due_date,COALESCE(last_amount,average_amount) amount
+                    FROM recurring_streams
+                    WHERE is_active=1 AND user_status!='ignored' AND next_due_date>? AND next_due_date<=?
+                      AND COALESCE(last_amount,average_amount)>0 AND account_id IN ({placeholders})
+                    ORDER BY next_due_date""",
+                (today.isoformat(), cutoff.isoformat(), *account_ids),
+            )]
+        else:
+            bills = []
     spend = _month_spend(settings.db_path, month, person, books)
     with db.connect(settings.db_path) as conn:
         if books == "business": budget_remaining = 0
