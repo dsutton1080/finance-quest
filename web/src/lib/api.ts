@@ -127,7 +127,7 @@ export type Budget = {
   projected_spend: number | null;
   projected_exceed_date: string | null;
 };
-export type SafeToSpend = { payday: string | null; through: string; fallback: boolean; cash: number; upcoming_bills: { merchant_name: string; next_due_date: string; amount: number }[]; bills_total: number; budget_remaining: number; safe_to_spend: number; days: number; per_day: number };
+export type SafeToSpend = { payday: string | null; through: string; fallback: boolean; cash: number; spending_account_count: number; has_checking_account: boolean; upcoming_bills: { merchant_name: string; next_due_date: string; amount: number }[]; bills_total: number; budget_remaining: number; safe_to_spend: number; days: number; per_day: number };
 
 export type Category = { code: string; label: string; month_spend: number };
 

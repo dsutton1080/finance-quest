@@ -599,7 +599,17 @@ async def safe_to_spend(person: int | None = None, books: Books = "personal"):
         settings.db_path, include_hidden=False,
         person_id=None if books == "business" else person,
     )
-    account_ids = [a["account_id"] for a in account_rows if bool(a["is_business"]) == (books == "business")]
+    scoped_accounts = [a for a in account_rows if bool(a["is_business"]) == (books == "business")]
+    # Savings and money-market balances are part of net worth, but are not cash
+    # someone can safely use for day-to-day spending.  These are the transactional
+    # depository subtypes Plaid supplies; unknown subtypes stay out deliberately.
+    spending_subtypes = {"checking", "paypal", "prepaid", "cash management"}
+    spending_accounts = [
+        a for a in scoped_accounts
+        if a["type"] == "depository" and (a["subtype"] or "").strip().lower() in spending_subtypes
+    ]
+    account_ids = [a["account_id"] for a in spending_accounts]
+    has_checking_account = any((a["subtype"] or "").strip().lower() == "checking" for a in scoped_accounts)
     data, cfg = _finance_data()
     with db.connect(settings.db_path) as conn:
         classified = data.load_classified(
@@ -627,7 +637,7 @@ async def safe_to_spend(person: int | None = None, books: Books = "personal"):
         cutoff = payday or end_of_month
         cash = sum(
             (a["available_balance"] if a["available_balance"] is not None else a["current_balance"]) or 0
-            for a in account_rows if a["account_id"] in account_ids and a["type"] == "depository"
+            for a in spending_accounts
         )
         if account_ids:
             placeholders = ",".join("?" for _ in account_ids)
@@ -651,7 +661,7 @@ async def safe_to_spend(person: int | None = None, books: Books = "personal"):
     bills_total = round(sum(r["amount"] for r in bills), 2)
     days = max(1, (cutoff - today).days)
     safe = round(cash - bills_total - budget_remaining, 2)
-    return {"as_of": today.isoformat(), "payday": payday.isoformat() if payday else None, "through": cutoff.isoformat(), "fallback": payday is None, "cash": round(cash, 2), "upcoming_bills": bills, "bills_total": bills_total, "budget_remaining": round(budget_remaining, 2), "safe_to_spend": safe, "days": days, "per_day": round(safe / days, 2)}
+    return {"as_of": today.isoformat(), "payday": payday.isoformat() if payday else None, "through": cutoff.isoformat(), "fallback": payday is None, "cash": round(cash, 2), "spending_account_count": len(spending_accounts), "has_checking_account": has_checking_account, "upcoming_bills": bills, "bills_total": bills_total, "budget_remaining": round(budget_remaining, 2), "safe_to_spend": safe, "days": days, "per_day": round(safe / days, 2)}
 
 
 @app.put("/budgets/{category}")

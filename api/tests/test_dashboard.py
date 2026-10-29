@@ -137,6 +137,37 @@ async def test_safe_to_spend_uses_classified_biweekly_income(client, seeded, mon
     assert all('projected_spend' in b and 'projected_exceed_date' in b for b in budgets)
 
 
+async def test_safe_to_spend_excludes_savings_and_other_non_transactional_cash(client, seeded, monkeypatch):
+    monkeypatch.setattr(db, 'local_today', lambda: date(2026, 6, 15))
+    with db.connect(seeded) as c:
+        c.execute("UPDATE accounts SET current_balance=500, available_balance=450 WHERE account_id='personal'")
+        c.executemany(
+            """INSERT INTO accounts(account_id,item_id,name,type,subtype,current_balance,available_balance,person_id,is_business)
+               VALUES (?, 'i', ?, 'depository', ?, ?, ?, 1, 0)""",
+            [
+                ('savings', 'Savings', 'savings', 10000, 10000),
+                ('money-market', 'Money market', 'money market', 20000, 20000),
+                ('cd', 'CD', 'cd', 30000, 30000),
+            ],
+        )
+        c.commit()
+    safe = (await client.get('/safe-to-spend?person=1')).json()
+    assert safe['cash'] == 450
+    assert safe['spending_account_count'] == 1
+    assert safe['has_checking_account']
+
+
+async def test_safe_to_spend_identifies_a_scope_without_checking(client, seeded, monkeypatch):
+    monkeypatch.setattr(db, 'local_today', lambda: date(2026, 6, 15))
+    with db.connect(seeded) as c:
+        c.execute("UPDATE accounts SET subtype='savings', current_balance=10000, available_balance=10000 WHERE account_id='personal'")
+        c.commit()
+    safe = (await client.get('/safe-to-spend?person=1')).json()
+    assert safe['cash'] == 0
+    assert safe['spending_account_count'] == 0
+    assert not safe['has_checking_account']
+
+
 async def test_safe_to_spend_falls_back_without_a_consistent_payday(client, seeded, monkeypatch):
     monkeypatch.setattr(db, 'local_today', lambda: date(2026, 6, 15))
     with db.connect(seeded) as c:

@@ -24,6 +24,7 @@ import { dueLabel } from "../lib/dates";
 import { Owner, usePeople } from "../lib/people";
 import TransactionRow from "../components/TransactionRow";
 import { PullToRefreshIndicator, usePullToRefresh } from "../lib/usePullToRefresh";
+import { paceNote, paceTone } from "../lib/budgetPace";
 
 const names: Record<DashboardSection, string> = {
   hero: "Net worth",
@@ -229,8 +230,8 @@ function DashboardScope() {
       {syncError && <ErrorNote message={syncError} />}
     <div className="dash-grid grid items-start gap-2 lg:grid-cols-2">
       <section className="dash-card" aria-label="Safe to spend">
-        <div className="flex min-h-11 items-center justify-between"><h2 className="text-sm font-semibold">Safe to spend</h2><span className="text-xs text-slate-400">{safe?.fallback ? "Until month end" : "Until payday"}</span></div>
-        {safe ? <details><summary className="cursor-pointer list-none"><p className="text-3xl font-semibold text-emerald-300 tabular-nums">{fmtUsd(safe.safe_to_spend)}</p><p className="mt-1 text-xs text-slate-400">{fmtUsd(safe.per_day)}/day for {safe.days} day{safe.days === 1 ? "" : "s"}{safe.fallback ? " · no payday detected" : ""}</p></summary><div className="mt-3 border-t border-slate-800 pt-2 text-xs text-slate-400">Cash {fmtUsd(safe.cash)} − bills {fmtUsd(safe.bills_total)} − budget left {fmtUsd(safe.budget_remaining)}{safe.upcoming_bills.map((b) => <p key={`${b.merchant_name}:${b.next_due_date}`} className="mt-1">{b.merchant_name} · {b.next_due_date} · {fmtUsd(b.amount)}</p>)}</div></details> : <p className="py-2 text-sm text-slate-400">Calculating your runway…</p>}
+        <div className="flex min-h-11 items-center justify-between"><h2 className="text-sm font-semibold">Safe to spend</h2><span className="text-xs text-slate-400">{safe ? `Until ${new Date(`${safe.through}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}` : "Until payday"}</span></div>
+        {safe ? <details><summary className="flex min-h-11 cursor-pointer list-none flex-col justify-center py-1"><p className={`text-3xl font-semibold tabular-nums ${safe.safe_to_spend < 0 ? "text-amber-300" : "text-emerald-300"}`}>{fmtUsd(safe.safe_to_spend)}</p><p className="mt-1 text-xs text-slate-400">{safe.days === 1 ? (safe.fallback ? "Month ends tomorrow" : "Payday is tomorrow") : `${fmtUsd(safe.per_day)}/day for ${safe.days} days`}{safe.fallback && safe.days !== 1 ? " · no payday detected" : ""}</p>{!safe.has_checking_account && <p className="mt-1 text-xs text-amber-200">No checking account in this scope; savings isn’t included.</p>}{safe.safe_to_spend < 0 && <p className="mt-1 text-xs text-amber-200">Bills and remaining budgets exceed spending cash.</p>}</summary><div className="mt-3 border-t border-slate-800 pt-2 text-xs text-slate-400">Cash {fmtUsd(safe.cash)} − bills {fmtUsd(safe.bills_total)} − budget left {fmtUsd(safe.budget_remaining)}{safe.upcoming_bills.map((b) => <p key={`${b.merchant_name}:${b.next_due_date}`} className="mt-1">{b.merchant_name} · {b.next_due_date} · {fmtUsd(b.amount)}</p>)}</div></details> : <p className="py-2 text-sm text-slate-400">Calculating your runway…</p>}
       </section>
       {card("hero", (d) => (
         <><Hero data={d} />{result.sections.accounts ? <BalanceFreshness accounts={result.sections.accounts.accounts} /> : <p className="py-1 text-[11px] text-slate-400">Balance update time unavailable</p>}</>
@@ -269,7 +270,7 @@ function DashboardScope() {
                     label={`${b.label} budget`}
                     color={budgetColor(b.pct)}
                   />
-                  {b.projected_exceed_date && <p className="mt-1 text-xs text-amber-200">Heads up: on pace for {fmtUsd(b.projected_spend)} · over by ~{new Date(`${b.projected_exceed_date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</p>}
+                  {paceNote(b) && <p className={`mt-1 text-xs ${paceTone(b)}`}>{paceNote(b)}</p>}
                   <p className={`mt-1 text-[11px] ${(b.pct ?? 0) >= 100 ? "text-red-300" : "text-amber-200"}`}>
                     {b.remaining < 0 ? `${fmtUsd(-b.remaining)} over` : `${b.pct}% used`}
                   </p>

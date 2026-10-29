@@ -84,7 +84,7 @@ section { min-width: 0; }
 @media (max-width: 767px) {
   #app-header > div { padding-block: 4px; }
   #app-header > div > a { font-size: 15px; }
-  .page-main:has(.dash-grid) { padding-top: 12px; padding-inline: 12px; padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px)); }
+  .page-main:has(.dash-grid) { padding-top: 12px; padding-inline: 12px; padding-bottom: calc(7rem + env(safe-area-inset-bottom, 0px)); }
 }
 @media (prefers-reduced-motion: reduce) { .animate-pulse { animation: none; } }
 
@@ -98,7 +98,7 @@ summary:focus-visible { outline: 2px solid #6ee7b7; outline-offset: 2px; }
 .settings-bank[open] > summary > svg { transform: rotate(90deg); }
 .settings-page input[type="checkbox"] { accent-color: #10b981; }
 @media (max-width: 767px) {
-  .page-main:has(.settings-page), .page-main:has(.flow-page) { padding: 12px 12px calc(5.5rem + env(safe-area-inset-bottom, 0px)); }
+  .page-main:has(.settings-page), .page-main:has(.flow-page) { padding: 12px 12px calc(7rem + env(safe-area-inset-bottom, 0px)); }
 }
 .flow-panel { @apply min-w-0 rounded-xl border border-slate-800 bg-slate-900 p-3; }
 .flow-page summary { list-style: none; }
@@ -107,7 +107,7 @@ summary:focus-visible { outline: 2px solid #6ee7b7; outline-offset: 2px; }
 
 /* Compact report pages share the Dashboard's phone margins and native expanders. */
 @media (max-width: 767px) {
-  .page-main:has(.compact-page) { padding: 12px 12px calc(5.5rem + env(safe-area-inset-bottom, 0px)); }
+  .page-main:has(.compact-page) { padding: 12px 12px calc(7rem + env(safe-area-inset-bottom, 0px)); }
 }
 .compact-page summary { list-style: none; }
 .compact-page summary::-webkit-details-marker { display: none; }
