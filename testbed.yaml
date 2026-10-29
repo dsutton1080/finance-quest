@@ -25,4 +25,4 @@ tests:
     needs: up
   web:
     cwd: web
-    run: npm run test && npx tsc --noEmit -p .
+    run: npm run test && npx tsc --noEmit -p tsconfig.app.json && npx tsc --noEmit -p tsconfig.node.json
