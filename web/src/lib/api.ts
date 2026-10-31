@@ -32,13 +32,23 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     if (!r.ok) {
       let detail = `${init?.method ?? "GET"} ${path} failed: ${r.status}`;
       try { const body = await r.json(); if (body.detail) detail = typeof body.detail === "string" ? body.detail : "Please check the entered values."; } catch { /* keep HTTP status */ }
-      throw new Error(detail);
+      throw new ApiError(detail, r.status);
     }
     return await r.json();
   } catch (e) {
     throw e;
   }
 }
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
+
+export type ChangeItem = { entity_type: string; entity_id: string; field: string; old: unknown; new: unknown; summary: string };
+export type ChangeBatch = { batch_id: string; created_at: string; actor: "user" | "agent"; source: string; undone: boolean; undo_of: string | null; items: ChangeItem[] };
+export type ChangesPage = { batches: ChangeBatch[]; next_cursor: string | null };
+export const getChanges = (limit = 20, before?: string) => req<ChangesPage>(`/changes?${new URLSearchParams({ limit: String(limit), ...(before ? { before } : {}) })}`);
+export const undoChange = (batchId: string) => req<{ batch_id: string; undo_of: string }>(`/changes/${encodeURIComponent(batchId)}/undo`, { method: "POST" });
 
 // ---------- types ----------
 
@@ -87,6 +97,9 @@ export type Transaction = {
   business_override: number | null;
   business_provenance: string;
   flow: string | null;
+  flow_override: string | null;
+  flow_source: "override" | "rule" | "auto";
+  flow_label: string;
   category_provenance: "override" | "rule" | "plaid" | "none";
   event_id: number | null;
   reviewed_at: string | null;
@@ -278,10 +291,12 @@ export function liveGuard() {
 // ---------- chat ----------
 
 export type ChatSummary = { id: number; person_id: number | null; title: string; updated_at: string };
-export type ChatMessage = { role: "user" | "assistant"; content: string; tools: string[] };
+export type ChatMessage = { role: "user" | "assistant"; content: string; tools: string[]; tool_call_ids?: string[] };
+export type Proposal = { id: number; kind: string; title: string; impact: Record<string, any>; status: "pending" | "applied" | "dismissed" | "stale"; tool_call_id: string; batch_id?: number; undone?: boolean };
+export const proposalAction = (path: string) => req<any>(path, { method: "POST" });
 export const getConversations = () => req<{ conversations: ChatSummary[] }>("/chat/conversations");
 export const getConversation = (id: number) =>
-  req<ChatSummary & { messages: ChatMessage[] }>(`/chat/conversations/${id}`);
+  req<ChatSummary & { messages: ChatMessage[]; proposals: Proposal[] }>(`/chat/conversations/${id}`);
 export const deleteConversation = (id: number) =>
   req(`/chat/conversations/${id}`, { method: "DELETE" });
 
@@ -289,6 +304,7 @@ export type ChatEvent =
   | { event: "meta"; data: { conversation_id: number } }
   | { event: "status"; data: { text: string } }
   | { event: "tool"; data: { name: string; args: Record<string, unknown> } }
+  | { event: "proposal"; data: Proposal }
   | { event: "delta"; data: { text: string } }
   | { event: "done"; data: Record<string, never> }
   | { event: "error"; data: { message: string } };
@@ -426,3 +442,23 @@ export const setTransactionEvent = (transactionId: string, eventId: number | nul
   req(`/transactions/${transactionId}/event`, { method: "PATCH", body: JSON.stringify({ event_id: eventId }) });
 export const setEventSettlementPeople = (id: number, people: number[]) =>
   req(`/events/${id}/settlement-people`, { method: "PUT", body: JSON.stringify({ people }) });
+
+export type Fact = { fact_id: string; person_id: number | null; text: string };
+export type Facts = { groups: { person_id: number | null; name: string; facts: Fact[] }[]; legacy_notes: string };
+export const getFacts = () => req<Facts>('/facts');
+export const saveFact = (value: {person_id: number | null; text: string}, id?: string) => req('/facts' + (id ? `/${encodeURIComponent(id)}` : ''), {method: id ? 'PUT' : 'POST', body: JSON.stringify(value)});
+export const deleteFact = (id: string) => req(`/facts/${encodeURIComponent(id)}`, {method: 'DELETE'});
+
+export const FLOW_LABELS: Record<string, string> = { spending: "Spending", income: "Income", other_inflow: "Other money in", internal: "Transfer between own accounts", investment: "Investment", external_transfer_out: "Transfer out" };
+export const patchFlow = (id: string, flow: string | null, applyToMerchant: boolean) => req(`/transactions/${encodeURIComponent(id)}/flow`, { method: "PATCH", body: JSON.stringify({ flow, apply_to_merchant: applyToMerchant }) });
+export type FlowRule = { merchant_normalized: string; flow: string };
+export const getFlowRules = () => req<FlowRule[]>("/flow-rules");
+export const putFlowRule = (key: string, flow: string) => req(`/flow-rules/${encodeURIComponent(key)}`, { method: "PUT", body: JSON.stringify({flow}) });
+export const deleteFlowRule = (key: string) => req(`/flow-rules/${encodeURIComponent(key)}`, { method: "DELETE" });
+
+export type Health = {txn_count:number; score:number; previous_month_score:number; reviewed:{pct_by_amount:number}; issues:Record<string,{count:number;abs:number}>};
+export type CleanupItem = {transaction_id:string; date:string; merchant:string; amount:number; reason:string; category:{code:string;label:string}; flow_label:string; effective_business:boolean};
+export type RuleSuggestion = {kind:'merchant_rule'|'flow_rule'|'business_rule'; merchant:string; key:string; value:string|boolean; label:string; other_txns_affected:{count:number;abs:number}};
+export const getHealth = (month:string, person:PersonScope) => req<Health>(scoped(`/data-health?month=${month}`, person));
+export const getCleanup = (month:string, person:PersonScope) => req<{items:CleanupItem[]}>(scoped(`/cleanup-queue?month=${month}&limit=200`, person));
+export const getSuggestions = (person:PersonScope) => req<{suggestions:RuleSuggestion[]}>(scoped('/rule-suggestions', person));

@@ -57,6 +57,23 @@ def test_resolve_person(tools):
         data.resolve_person(conn, "Bob")
 
 
+def test_diagnostics_and_search(tools):
+    explanation = tools.explain_transaction("t1")
+    assert explanation["flow_reason"]["code"] == "matched_transfer"
+    assert explanation["flow_reason"]["detail"][0]["transaction_id"] == "t2"
+    assert explanation["category"]["plaid_primary"] == "TRANSFER_OUT"
+    assert "error" in tools.explain_transaction("missing")
+    profile = tools.merchant_profile("GROCER")
+    assert profile["count"] == 2 and profile["total"] == 80
+    assert profile["categories"]["FOOD_AND_DRINK"]["count"] == 2
+    assert tools.merchant_profile("missing")["note"]
+    audit = tools.accuracy_audit("2026-09-01", "2026-09-30")
+    assert audit["summary"]["large_unreviewed"]["count"] == 2  # rows under LARGE_UNREVIEWED are not flagged
+    hits = tools.search_transactions(merchant="grocer", flow="spending", unreviewed_only=True)
+    assert hits["match_count"] == 2
+    assert {"transaction_id", "category_source", "business_source", "raw_name", "reviewed", "pfc_detailed"} <= hits["transactions"][0].keys()
+
+
 def test_snapshot_scoped_with_owners(tools):
     both = tools.financial_snapshot()
     assert both["totals"]["checking_available"] == 1500.0

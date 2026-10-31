@@ -40,7 +40,7 @@ def _events(text):
 def test_tool_specs_cover_every_tool_with_person():
     specs = chat.tool_specs()
     names = {s["function"]["name"] for s in specs}
-    assert "finance_money_flow" in names and "finance_affordability_check" in names and len(specs) == 13
+    assert "finance_money_flow" in names and "finance_affordability_check" in names and len(specs) == 25
     assert "finance_goals_status" in names and "finance_event_costs" in names
     for s in specs:
         props = s["function"]["parameters"]["properties"]
@@ -144,3 +144,34 @@ async def test_disconnect_mid_tool_persists_nothing_partial(client, tmp_db):
     with db.connect(tmp_db) as conn:
         roles = [r[0] for r in conn.execute("SELECT role FROM chat_messages WHERE conversation_id = ?", (conv,))]
     assert roles == ["user"]
+
+@respx.mock
+async def test_proposal_stream_and_model_content(client, tmp_db, monkeypatch):
+    calls = []
+    proposal = {'kind': 'merchant_rule', 'params': {'merchant': 'shop', 'category': 'FOOD_AND_DRINK'},
+                'title': 'Set rule', 'impact': {'affected': 1},
+                'before': [{'entity_type': 'merchant_category_rule', 'entity_id': 'shop', 'field': 'category', 'value': None}]}
+    monkeypatch.setattr(chat, 'run_tool', lambda *args: {'proposal': proposal, 'note': 'private'})
+    def reply(request):
+        calls.append(json.loads(request.content))
+        if len(calls) == 1:
+            return _sse([{'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': 'p1', 'function': {'name': 'finance_propose_merchant_rule', 'arguments': '{}'}}]}}]}])
+        return _sse([{'choices': [{'delta': {'content': 'Card ready.'}}]}])
+    respx.post(f'{LLM}/chat/completions').mock(side_effect=reply)
+    events = _events((await client.post('/chat', json={'message': 'fix it'})).text)
+    card = next(v for k, v in events if k == 'proposal')
+    content = json.loads(calls[1]['messages'][-1]['content'])
+    assert content['proposal_id'] == card['id'] and 'params' not in content
+    conv = events[0][1]['conversation_id']
+    assert (await client.get(f'/chat/conversations/{conv}')).json()['proposals'][0]['tool_call_id'] == 'p1'
+    result = await client.post(f"/proposals/{card['id']}/apply")
+    assert result.status_code == 200
+    assert (await client.post(f"/proposals/{card['id']}/apply")).status_code == 409
+    with db.connect(tmp_db) as conn:
+        row = conn.execute('SELECT actor, batch_id FROM change_log').fetchone()
+        assert tuple(row) == ('agent', result.json()['batch_id'])
+    assert (await client.post('/changes/' + result.json()['batch_id'] + '/undo')).status_code == 200
+    assert (await client.get(f'/chat/conversations/{conv}')).json()['proposals'][0]['undone'] is True
+    await client.delete(f'/chat/conversations/{conv}')
+    with db.connect(tmp_db) as conn:
+        assert conn.execute('SELECT count(*) FROM chat_proposals').fetchone()[0] == 0

@@ -5,7 +5,7 @@ tool functions are imported from ../mcp/finance_mcp/tools.py and run
 in-process. Answers stream to the browser as server-sent events:
 
   meta {conversation_id}  ·  status {text}  ·  tool {name, args}
-  delta {text}  ·  done {}  ·  error {message}
+  proposal {id, kind, title, impact, status, tool_call_id}  ·  delta {text}  ·  done {}  ·  error {message}
 """
 from __future__ import annotations
 
@@ -286,6 +286,16 @@ async def chat_stream(db_path: str, *, message: str, conversation_id: int | None
                     shown = raw
                 yield _sse("tool", {"name": name.removeprefix(TOOL_PREFIX), "args": shown})
                 result = await asyncio.to_thread(run_tool, name, raw)
+                if isinstance(result, dict) and "proposal" in result:
+                    p = result["proposal"]
+                    now = db.utcnow()
+                    with db.connect(db_path) as conn:
+                        cur = conn.execute("INSERT INTO chat_proposals (conversation_id, tool_call_id, kind, params, title, impact, before, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+                                           (conversation_id, call["id"], p["kind"], json.dumps(p["params"]), p["title"], json.dumps(p["impact"]), json.dumps(p["before"]), now, now))
+                        proposal_id = cur.lastrowid
+                        conn.commit()
+                    yield _sse("proposal", {"id": proposal_id, "kind": p["kind"], "title": p["title"], "impact": p["impact"], "status": "pending", "tool_call_id": call["id"]})
+                    result = {"proposal_id": proposal_id, "status": "pending", "title": p["title"], "impact": p["impact"], "note": "Shown to the user as a card with Apply/Dismiss. Not applied yet; do not say it was changed."}
                 results.append({"role": "tool", "tool_call_id": call["id"],
                                 "content": json.dumps(result, default=str)})
             # Stored only once every call has a result: a client that disconnects

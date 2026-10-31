@@ -34,13 +34,36 @@ def test_schema_and_item_roundtrip(tmp_db):
 
 def test_v6_migration_adds_review_and_settlement_columns(tmp_db):
     with db.connect(tmp_db) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == max(db.MIGRATIONS)
         transaction_columns = {r[1] for r in conn.execute("PRAGMA table_info(transactions)")}
         event_columns = {r[1] for r in conn.execute("PRAGMA table_info(events)")}
         recurring_columns = {r[1] for r in conn.execute("PRAGMA table_info(recurring_streams)")}
     assert {"reviewed_at"} <= transaction_columns
     assert {"settlement_people"} <= event_columns
     assert {"cancelled_at"} <= recurring_columns
+
+
+def test_v7_change_log_schema(tmp_db):
+    with db.connect(tmp_db) as conn:
+        assert conn.execute('PRAGMA user_version').fetchone()[0] >= 7
+        columns = {r[1] for r in conn.execute('PRAGMA table_info(change_log)')}
+        assert {'batch_id', 'old_value', 'new_value', 'undone_at', 'undo_batch_id'} <= columns
+        assert len(conn.execute('PRAGMA index_list(change_log)').fetchall()) >= 2
+
+
+def test_v8_chat_proposals_schema_and_cascade(tmp_db):
+    import sqlite3
+    import pytest
+
+    with db.connect(tmp_db) as conn:
+        conn.execute("INSERT INTO chat_conversations (title, created_at, updated_at) VALUES ('test', 'now', 'now')")
+        conv_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+        conn.execute("INSERT INTO chat_proposals (conversation_id, kind, params, title, impact, before, created_at, updated_at) VALUES (?, 'test', '{}', 'test', '{}', '[]', 'now', 'now')", (conv_id,))
+        assert conn.execute('SELECT status FROM chat_proposals').fetchone()[0] == 'pending'
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("UPDATE chat_proposals SET status='invalid'")
+        conn.execute('DELETE FROM chat_conversations WHERE id=?', (conv_id,))
+        assert conn.execute('SELECT count(*) FROM chat_proposals').fetchone()[0] == 0
 
 
 def test_account_upsert_idempotent(tmp_db):

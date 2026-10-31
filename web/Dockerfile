@@ -1,6 +1,7 @@
 FROM node:20-alpine AS build
 WORKDIR /app
-COPY package.json ./
+COPY package.json package-lock.json .npmrc ./
+COPY vendor ./vendor
 RUN npm install --no-audit --no-fund
 COPY tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.ts ./
 COPY tailwind.config.js postcss.config.js index.html ./

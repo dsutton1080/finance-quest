@@ -31,6 +31,7 @@ if str(_API_DIR) not in sys.path:
     sys.path.insert(0, str(_API_DIR))
 from src import books as book_rules
 from src.db import local_today
+from src.flows import compatible, FLOW_LABELS
 from src.categorize import PFC_PRIMARY, effective_category, normalize_merchant  # noqa: E402
 
 STALE_DAYS = 3
@@ -89,7 +90,13 @@ class Config:
         return self.category_labels.get(code) or PFC_PRIMARY.get(code) or code.replace("_", " ").title()
 
     def notes(self) -> str:
-        return self.notes_path.read_text().strip() if self.notes_path and self.notes_path.exists() else ""
+        legacy = self.notes_path.read_text().strip() if self.notes_path and self.notes_path.exists() else ""
+        try:
+            with connect(self.db_path) as conn:
+                facts = household_facts(conn)
+        except sqlite3.OperationalError:
+            facts = ""
+        return "\n\n".join(part for part in (legacy, facts) if part)
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -317,11 +324,13 @@ def _load_txns(conn, start: str | None = None, end: str | None = None,
     rules = {r["merchant_normalized"]: r["category"]
              for r in conn.execute("SELECT merchant_normalized, category FROM category_overrides")}
     merchant_rules = book_rules.rules(conn)
+    flow_rules = {r[0]: r[1] for r in conn.execute("SELECT merchant_normalized, flow FROM flow_rules")}
     out = []
     for r in rows:
         d = book_rules.annotate(dict(r), merchant_rules)
         d["merchant"] = d["merchant_name"] or d["name"]
-        d["category"], _ = effective_category(
+        d["flow_rule"] = flow_rules.get(normalize_merchant(d["merchant"]))
+        d["category"], d["category_source"] = effective_category(
             d["category_override"], rules.get(normalize_merchant(d["merchant"])), d["pfc_primary"]
         )
         out.append(d)
@@ -431,6 +440,7 @@ def _matched_transfers(txns: list[dict[str, Any]], window_days: int = 7) -> set[
     for _, _, oid, iid in sorted(pairs):
         if oid not in matched and iid not in matched:
             matched.update({oid, iid})
+            _record_pairs([by_id[oid], by_id[iid]])
             _mark_owner_pair([by_id[oid], by_id[iid]])
     _match_split_card_payments(txns, matched, window_days)
     return matched
@@ -463,8 +473,15 @@ def _match_split_card_payments(txns, matched: set[str], window_days: int) -> Non
                 if hit:
                     matched.add(target["transaction_id"])
                     matched.update(x["transaction_id"] for x in hit)
+                    _record_pairs([target, *hit])
                     _mark_owner_pair([target, *hit])
                     break
+
+
+def _record_pairs(group):
+    for t in group:
+        t["_transfer_pairs"] = [{"transaction_id": o["transaction_id"], "date": o["date"], "amount": o["amount"]}
+                                for o in group if t["amount"] * o["amount"] < 0]
 
 
 def _mark_owner_pair(group):
@@ -483,32 +500,57 @@ def _mark_owner_pair(group):
 def classify(txns: list[dict[str, Any]], cfg: Config) -> None:
     """Annotate each transaction with a `flow` bucket: income | other_inflow |
     spending | card_payment_unlinked | external_transfer_out | investment | internal"""
+    for t in txns:
+        t.pop("_transfer_pairs", None)
     matched = _matched_transfers(txns)
     for t in txns:
         text = f"{t['name']} {t['merchant_name'] or ''}".lower()
         cat, det, amt = t["category"], t["pfc_detailed"] or "", t["amount"]
-        if t.get("owner_flow"):
+        key = normalize_merchant(t.get("merchant_name") or t.get("name"))
+        override, rule = t.get("flow_override"), t.get("flow_rule")
+        if override:
+            t["flow"] = override
+            reason, detail = "flow_override", key
+        elif rule and compatible(rule, amt):
+            t["flow"] = rule
+            reason, detail = "flow_rule", key
+        elif t.get("owner_flow"):
             t["flow"] = t["owner_flow"]
-        elif t["transaction_id"] in matched or any(p in text for p in cfg.internal_transfer_patterns):
+            reason, detail = "owner_flow", t["owner_flow"]
+        elif t["transaction_id"] in matched:
             t["flow"] = "internal"
+            reason, detail = "matched_transfer", t.get("_transfer_pairs", [])
+        elif any(p in text for p in cfg.internal_transfer_patterns):
+            t["flow"] = "internal"
+            reason, detail = "internal_pattern", next(p for p in cfg.internal_transfer_patterns if p in text)
         elif _card_refund_evidence(t):
             t["flow"] = "spending"
+            reason, detail = "card_refund", "Refund or merchant evidence"
         elif _incoming_card_payment(t):
             # Payment received on a linked card from an unlinked source.
             t["flow"] = "internal"
+            reason, detail = "incoming_card_payment", "Payment received on a linked card"
         elif det == CARD_PAYMENT and amt > 0:
             # Payment to a card that isn't linked: real money out, the spending
             # itself is invisible to us.
             t["flow"] = "card_payment_unlinked"
+            reason, detail = "card_payment_unlinked", det
         elif det == INVESTMENT_OUT:
             t["flow"] = "investment"
+            reason, detail = "investment", det
         elif amt < 0 and (cat == "INCOME" or any(p in text for p in cfg.all_income_patterns())):
             t["flow"] = "income"
+            reason, detail = "income", "category INCOME" if cat == "INCOME" else next(p for p in cfg.all_income_patterns() if p in text)
         elif cat in ("TRANSFER_IN", "TRANSFER_OUT", "INCOME"):
             t["flow"] = "other_inflow" if amt < 0 else "external_transfer_out"
+            reason, detail = "plaid_transfer_category", cat
         else:
             # Consumption, incl. non-card loan payments; negative = refund.
             t["flow"] = "spending"
+            reason, detail = "default_spending", "Default consumption bucket"
+        t["flow_reason"] = {"code": reason, "detail": detail}
+        t["flow_source"] = {"flow_override": "override", "flow_rule": "rule"}.get(reason, "auto")
+        t["flow_label"] = FLOW_LABELS.get(t["flow"], t["flow"].replace("_", " ").title())
 
 
 def load_classified(conn, cfg: Config, start: str | None = None, end: str | None = None,
@@ -1068,3 +1110,14 @@ def investing_summary(cfg: PersonConfig, avgs: dict[str, Any], months: list[dict
             "everything_saved_and_invested": pct(out["total_saved_and_invested_per_month"]),
         }
     return out
+
+
+def household_facts(conn: sqlite3.Connection) -> str:
+    try:
+        rows = conn.execute("SELECT p.name, f.text FROM household_facts f LEFT JOIN people p ON p.id=f.person_id ORDER BY f.person_id IS NULL, f.person_id, f.created_at, f.fact_id").fetchall()
+    except sqlite3.OperationalError as exc:
+        if 'no such table' in str(exc): return ''
+        raise
+    groups = {}
+    for row in rows: groups.setdefault(row['name'] or 'Shared', []).append(row['text'])
+    return '\n\n'.join('## ' + name + '\n' + '\n'.join('- ' + text for text in texts) for name, texts in groups.items())

@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from . import data
+from . import data, health
 
 CONFIG_PATH = Path(os.environ.get("FINANCE_MCP_CONFIG", Path(__file__).resolve().parents[1] / "config.json"))
 CFG = data.Config.load(CONFIG_PATH)
@@ -209,10 +209,15 @@ def search_transactions(
     limit: int = 25,
     person: str | None = None,
     books: Literal["personal", "business"] = "personal",
+    flow: str | None = None,
+    merchant: str | None = None,
+    unreviewed_only: bool = False,
 ) -> dict[str, Any]:
     """Find individual settled bank/card transactions. query matches merchant/description text;
     start/end are ISO dates; category is a Plaid code like FOOD_AND_DRINK. Amounts: positive =
     money out, negative = money in. Max 100 rows, newest first. Each row names its owner.
+    flow filters by income, other_inflow, spending, card_payment_unlinked, external_transfer_out, investment, internal, owner_draw or owner_contribution.
+    merchant matches a normalized merchant key; unreviewed_only selects unreviewed transactions.
     person: "User 1", "User 2", or omit for both together.
     books: "personal" (default, excludes business) or "business" (shared, ignores person)."""
     with Ctx(person, books) as x:
@@ -223,6 +228,9 @@ def search_transactions(
         t for t in reversed(txns)
         if (not q or q in f"{t['name']} {t['merchant_name'] or ''}".lower())
         and (not category or t["category"] == category.upper())
+        and (not flow or t["flow"] == flow)
+        and (not merchant or data.normalize_merchant(t["merchant"]) == data.normalize_merchant(merchant))
+        and (not unreviewed_only or not t.get("reviewed_at"))
     ]
     limit = max(1, min(limit, 100))
     return {
@@ -231,7 +239,11 @@ def search_transactions(
         "total_amount_of_matches": round(sum(t["amount"] for t in hits), 2),
         "transactions": [
             {"date": t["date"], "owner": t["owner"], "merchant": t["merchant"], "amount": t["amount"],
-             "category": CFG.label(t["category"]), "flow": t["flow"], "account": f"{t['acct_name']} (…{t['mask']})" if t["mask"] else t["acct_name"]}
+             "category": CFG.label(t["category"]), "category_code": t["category"],
+             "category_source": t["category_source"], "business_source": t["business_provenance"],
+             "transaction_id": t["transaction_id"], "pfc_detailed": t["pfc_detailed"],
+             "raw_name": t["name"], "reviewed": bool(t.get("reviewed_at")),
+             "flow": t["flow"], "flow_source": t["flow_source"], "account": f"{t['acct_name']} (…{t['mask']})" if t["mask"] else t["acct_name"]}
             for t in hits[:limit]
         ],
     }
@@ -549,6 +561,290 @@ def event_costs(event: str | None = None, person: str | None = None,
         return {**head, **out}
 
 
+def explain_transaction(transaction_id: str, person: str | None = None,
+                        books: Literal["personal", "business"] = "personal") -> dict[str, Any]:
+    """Explain a settled transaction by ID across all people and books. person and books do not restrict lookup."""
+    with Ctx(None) as x:
+        txns = data._load_txns(x.conn)
+        data.classify(txns, CFG)
+        t = next((t for t in txns if t["transaction_id"] == transaction_id), None)
+        head = x.head()
+        if not t:
+            return {**head, "error": f"Unknown transaction {transaction_id!r}."}
+        key = data.normalize_merchant(t["merchant"])
+        rule = x.conn.execute("SELECT category FROM category_overrides WHERE merchant_normalized = ?", (key,)).fetchone()
+        return {**head, "transaction_id": transaction_id, "date": t["date"], "amount": t["amount"],
+                "owner": t["owner"], "account": data._label({"name": t["acct_name"], "mask": t["mask"]}),
+                "raw_name": t["name"], "merchant": t["merchant"], "merchant_key": key,
+                "category": {"value": t["category"], "source": t["category_source"],
+                             "transaction_override": t["category_override"], "merchant_rule": rule[0] if rule else None,
+                             "plaid_primary": t["pfc_primary"], "plaid_detailed": t["pfc_detailed"]},
+                "business": {"value": t["effective_business"], "source": t["business_provenance"]},
+                "flow": t["flow"], "flow_reason": t["flow_reason"], "flow_source": t["flow_source"], "flow_override": t.get("flow_override"), "flow_rule": t.get("flow_rule"), "reviewed": bool(t.get("reviewed_at"))}
+
+
+LARGE_UNREVIEWED = 100  # $; smaller unreviewed rows are not flagged
+
+
+def accuracy_audit(start: str, end: str, person: str | None = None,
+                   books: Literal["personal", "business"] = "personal", limit: int = 20) -> dict[str, Any]:
+    """Find likely classification issues in a date range, ranked by reason and amount.
+    Reasons: uncategorized, other_inflow, external_transfer_out, peer_payment, unmatched_transfer,
+    split_merchant (one merchant in several categories), large_unreviewed (unreviewed, $100+)."""
+    with Ctx(person, books) as x:
+        txns = data.load_classified(x.conn, CFG, start, end, x.pid, books)
+        head = x.head()
+    priorities = health.PRIORITIES
+    items = []
+    groups = defaultdict(list)
+    for t in txns:
+        groups[data.normalize_merchant(t["merchant"])].append(t)
+        reason = health.audit_reason(t)
+        if reason:
+            items.append({"transaction_id": t["transaction_id"], "date": t["date"], "merchant": t["merchant"],
+                          "amount": t["amount"], "reason": reason, "detail": t["flow_reason"]})
+    for key, rows in groups.items():
+        counts = Counter(t["category"] or "uncategorized" for t in rows)
+        if key and len(counts) > 1:
+            items.append({"transaction_id": None, "date": max(t["date"] for t in rows), "merchant": key,
+                          "amount": data._r(sum(t["amount"] for t in rows)), "reason": "split_merchant", "detail": dict(counts)})
+    items.sort(key=lambda i: (priorities.index(i["reason"]), -abs(i["amount"]), i["date"]))
+    summary = {reason: {"count": len(rows), "total": data._r(sum(i["amount"] for i in rows))}
+               for reason in priorities if (rows := [i for i in items if i["reason"] == reason])}
+    return {**head, "summary": summary, "items": items[:max(0, min(limit, 100))]}
+
+
+def merchant_profile(merchant: str, person: str | None = None,
+                     books: Literal["personal", "business"] = "personal") -> dict[str, Any]:
+    """Summarize a normalized merchant's transactions, classifications, and active rules."""
+    key = data.normalize_merchant(merchant)
+    with Ctx(person, books) as x:
+        rows = [t for t in data.load_classified(x.conn, CFG, person_id=x.pid, books=books)
+                if data.normalize_merchant(t["merchant"]) == key]
+        head = x.head()
+        category_rule = x.conn.execute("SELECT category FROM category_overrides WHERE merchant_normalized = ?", (key,)).fetchone()
+        business_rule = data.book_rules.rules(x.conn).get(key)
+    categories = {}
+    for t in rows:
+        entry = categories.setdefault(t["category"] or "uncategorized", {"count": 0, "sources": {}})
+        entry["count"] += 1
+        source = t["category_source"]
+        entry["sources"][source] = entry["sources"].get(source, 0) + 1
+    return {**head, "merchant_key": key, "count": len(rows), "total": data._r(sum(t["amount"] for t in rows)),
+            "first_date": rows[0]["date"] if rows else None, "last_date": rows[-1]["date"] if rows else None,
+            "categories": categories, "flow_counts": dict(Counter(t["flow"] for t in rows)),
+            "business_counts": dict(Counter("business" if t["effective_business"] else "personal" for t in rows)),
+            "category_rule": category_rule[0] if category_rule else None, "business_rule": business_rule,
+            "recent_transactions": [{"id": t["transaction_id"], "date": t["date"], "amount": t["amount"],
+                                     "category": t["category"], "flow": t["flow"]} for t in reversed(rows[-5:])],
+            **({"note": "No matching transactions."} if not rows else {})}
+
+
+
+def _proposal_rows(conn):
+    rules = {r[0]: r[1] for r in conn.execute('SELECT merchant_normalized, category FROM category_overrides')}
+    business = data.book_rules.rules(conn)
+    rows = []
+    for row in conn.execute('SELECT t.*, a.is_business FROM transactions t JOIN accounts a ON a.account_id=t.account_id'):
+        t = data.book_rules.annotate(dict(row), business)
+        t['key'] = data.normalize_merchant(t['merchant_name'] or t['name'])
+        t['category'], _ = data.effective_category(t['category_override'], rules.get(t['key']), t['pfc_primary'])
+        rows.append(t)
+    return rows
+
+
+def _selected(rows, ids):
+    if not isinstance(ids, list) or not 1 <= len(ids) <= 50 or any(not isinstance(i, str) or not i for i in ids):
+        raise ValueError('Provide 1–50 transaction IDs.')
+    if len(set(ids)) != len(ids):
+        raise ValueError('Transaction IDs must be unique.')
+    by_id = {t['transaction_id']: t for t in rows}
+    missing = [i for i in ids if i not in by_id]
+    if missing:
+        raise ValueError(f"Unknown transaction IDs: {', '.join(missing)}.")
+    return [by_id[i] for i in ids]
+
+
+def _category(code):
+    from src.categorize import is_valid_category
+    code = code.strip().upper() if isinstance(code, str) else ''
+    if not is_valid_category(code):
+        raise ValueError('Invalid category.')
+    return code
+
+
+def _n(count):
+    return f"{count} transaction{'' if count == 1 else 's'}"
+
+
+def _totals(rows):
+    return {'count': len(rows), 'amount': round(sum(t['amount'] for t in rows), 2)}
+
+
+def _categories(rows):
+    out = {}
+    for t in rows:
+        entry = out.setdefault(CFG.label(t['category']), {'count': 0, 'amount': 0})
+        entry['count'] += 1
+        entry['amount'] += t['amount']
+    for entry in out.values():
+        entry['amount'] = round(entry['amount'], 2)
+    return out
+
+
+def _before(entity, key, field, value):
+    return {'entity_type': entity, 'entity_id': key, 'field': field, 'value': value}
+
+
+def _rule(conn, table, field, key):
+    row = conn.execute(f'SELECT {field} FROM {table} WHERE merchant_normalized=?', (key,)).fetchone()
+    return row[0] if row else None
+
+
+def _result(x, kind, params, title, impact, before):
+    return {**x.head(), 'proposal': {'kind': kind, 'params': params, 'title': title, 'impact': impact, 'before': before},
+            'note': 'Not applied. The user applies it from the Finance Quest Ask page.'}
+
+
+def propose_recategorize(transaction_ids: list[str], category: str, apply_to_merchant: bool = False,
+                         person: str | None = None, books: Literal['personal', 'business'] = 'personal') -> dict[str, Any]:
+    """Propose a category change, not applied until the user taps Apply. Confirm IDs first via search_transactions, accuracy_audit, or explain_transaction. Make one proposal per logical change and batch related transactions together."""
+    with Ctx(person, books) as x:
+        try:
+            code = _category(category)
+            rows = _proposal_rows(x.conn)
+            selected = _selected(rows, transaction_ids)
+        except ValueError as e:
+            return {**x.head(), 'error': str(e)}
+        before = [_before('transaction', t['transaction_id'], 'category_override', t['category_override']) for t in selected]
+        impact = {'txn_count': len(selected), 'total_amount': _totals(selected)['amount'],
+                  'by_category_before': _categories(selected), 'category_after': CFG.label(code),
+                  'date_range': {'start': min(t['date'] for t in selected), 'end': max(t['date'] for t in selected)}}
+        if apply_to_merchant:
+            keys = sorted({t['key'] for t in selected if t['key']})
+            before += [_before('merchant_category_rule', k, 'category', _rule(x.conn, 'category_overrides', 'category', k)) for k in keys]
+            others = [t for t in rows if t['key'] in keys and t['transaction_id'] not in transaction_ids and not t['category_override'] and t['category'] != code]
+            impact.update(merchant_keys=keys, other_transactions_affected=_totals(others))
+        return _result(x, 'recategorize', {'transaction_ids': transaction_ids, 'category': code, 'apply_to_merchant': apply_to_merchant}, f'Recategorize {_n(len(selected))} → {CFG.label(code)}', impact, before)
+
+
+def propose_merchant_rule(merchant: str, category: str | None, person: str | None = None,
+                          books: Literal['personal', 'business'] = 'personal') -> dict[str, Any]:
+    """Propose setting or clearing a merchant category rule; it is not applied until the user taps Apply. Confirm IDs first via search_transactions, accuracy_audit, or explain_transaction. Make one proposal per logical change and batch related transactions together."""
+    with Ctx(person, books) as x:
+        try:
+            code = _category(category) if category is not None else None
+            key = data.normalize_merchant(merchant)
+            rows = [t for t in _proposal_rows(x.conn) if key and t['key'] == key]
+            if not rows: raise ValueError('No transactions match this merchant.')
+        except ValueError as e:
+            return {**x.head(), 'error': str(e)}
+        affected = [t for t in rows if not t['category_override']]
+        return _result(x, 'merchant_rule', {'merchant': key, 'category': code}, f"{'Set' if code else 'Clear'} category rule for {key}",
+                       {'affected': _totals(affected), 'categories_before': _categories(affected), 'category_after': CFG.label(code) if code else None},
+                       [_before('merchant_category_rule', key, 'category', _rule(x.conn, 'category_overrides', 'category', key))])
+
+
+def propose_flow(transaction_ids: list[str] | None = None, merchant: str | None = None, flow: str = "spending", person: str | None = None, books: Literal['personal', 'business'] = 'personal') -> dict[str, Any]:
+    """Propose changing what transactions count as; the user must apply it."""
+    from src.flows import OVERRIDABLE_FLOWS, compatible, FLOW_LABELS
+    with Ctx(person, books) as x:
+        try:
+            if (transaction_ids is None) == (merchant is None): raise ValueError('Provide exactly one of transaction_ids or merchant.')
+            if flow not in OVERRIDABLE_FLOWS: raise ValueError('Unknown flow.')
+            rows = data._load_txns(x.conn)
+            data.classify(rows, CFG)
+            if merchant is not None:
+                key = data.normalize_merchant(merchant)
+                selected = [t for t in rows if key and data.normalize_merchant(t['merchant']) == key]
+                if not selected: raise ValueError('No transactions match this merchant.')
+                affected = [t for t in selected if not t.get('flow_override') and compatible(flow, t['amount']) and t['flow'] != flow]
+                before = [_before('merchant_flow_rule', key, 'flow', _rule(x.conn, 'flow_rules', 'flow', key))]
+                params = {'merchant': key, 'flow': flow}
+            else:
+                selected = _selected(rows, transaction_ids)
+                bad = [t['transaction_id'] for t in selected if not compatible(flow, t['amount'])]
+                if bad: raise ValueError('Incompatible transaction IDs: ' + ', '.join(bad))
+                affected = selected
+                before = [_before('transaction', t['transaction_id'], 'flow_override', t.get('flow_override')) for t in selected]
+                params = {'transaction_ids': transaction_ids, 'flow': flow}
+            impact = {**_totals(affected), 'flows_before': dict(Counter(t['flow'] for t in affected)), 'flow_after': flow, 'transactions_changed': sum(t['flow'] != flow for t in affected)}
+            return _result(x, 'flow', params, f"Count as {FLOW_LABELS[flow]}", impact, before)
+        except ValueError as e:
+            return {**x.head(), 'error': str(e)}
+
+
+def propose_business(transaction_ids: list[str] | None = None, merchant: str | None = None, is_business: bool = True,
+                     person: str | None = None, books: Literal['personal', 'business'] = 'personal') -> dict[str, Any]:
+    """Propose a business designation; it is not applied until the user taps Apply. Confirm IDs first via search_transactions, accuracy_audit, or explain_transaction. Make one proposal per logical change and batch related transactions together."""
+    with Ctx(person, books) as x:
+        try:
+            if (transaction_ids is None) == (merchant is None): raise ValueError('Provide exactly one of transaction_ids or merchant.')
+            rows = _proposal_rows(x.conn)
+            if merchant is not None:
+                key = data.normalize_merchant(merchant)
+                selected = [t for t in rows if key and t['key'] == key]
+                if not selected: raise ValueError('No transactions match this merchant.')
+                affected = [t for t in selected if t['business_override'] is None]
+                before = [_before('merchant_business_rule', key, 'is_business', _rule(x.conn, 'business_rules', 'is_business', key))]
+                params = {'merchant': key, 'is_business': is_business}
+            else:
+                selected = _selected(rows, transaction_ids)
+                affected = selected
+                before = [_before('transaction', t['transaction_id'], 'business_override', t['business_override']) for t in selected]
+                params = {'transaction_ids': transaction_ids, 'is_business': is_business}
+        except ValueError as e:
+            return {**x.head(), 'error': str(e)}
+        impact = {**_totals(affected), 'currently_differ': sum(bool(t['effective_business']) != is_business for t in affected)}
+        return _result(x, 'business', params, f"Mark {_n(len(affected))} as {'business' if is_business else 'personal'}", impact, before)
+
+
+def propose_mark_reviewed(transaction_ids: list[str], person: str | None = None,
+                          books: Literal['personal', 'business'] = 'personal') -> dict[str, Any]:
+    """Propose marking transactions reviewed; it is not applied until the user taps Apply. Confirm IDs first via search_transactions, accuracy_audit, or explain_transaction. Make one proposal per logical change and batch related transactions together."""
+    with Ctx(person, books) as x:
+        try:
+            selected = _selected(_proposal_rows(x.conn), transaction_ids)
+        except ValueError as e:
+            return {**x.head(), 'error': str(e)}
+        return _result(x, 'mark_reviewed', {'transaction_ids': transaction_ids}, f'Mark {_n(len(selected))} reviewed',
+                       {**_totals(selected), 'already_reviewed': sum(bool(t['reviewed_at']) for t in selected)},
+                       [_before('transaction', t['transaction_id'], 'reviewed_at', t['reviewed_at']) for t in selected])
+
+
+
+def propose_fact(text: str, about: str | None = None, person: str | None = None, books: Literal['personal', 'business'] = 'personal') -> dict[str, Any]:
+    """Propose saving a lasting financial fact for a named person or the shared household."""
+    from uuid import uuid4
+    with Ctx(person, books) as x:
+        text = text.strip()
+        if not text or len(text) > 500: return {**x.head(), 'error': 'Fact must contain 1 to 500 characters.'}
+        if not about or not about.strip(): return {**x.head(), 'error': 'Which person is this fact about, or is it shared?'}
+        try:
+            pid, name = (None, 'Shared') if about.strip().lower() == 'shared' else data.resolve_person(x.conn, about)
+        except ValueError as e:
+            return {**x.head(), 'error': str(e)}
+        if pid is None: name = 'Shared'
+        fact_id = uuid4().hex
+        return _result(x, 'fact', {'fact_id': fact_id, 'person_id': pid, 'text': text}, f'Save fact for {name}: {text}', {}, [_before('household_fact', fact_id, 'fact', None)])
+
+
+def data_health(month: str | None = None, person: str | None = None, books: Literal["personal", "business"] = "personal"):
+    """Summarize classification health for a month."""
+    with Ctx(person, books) as x:
+        return {**x.head(), **health.data_health(x.conn, CFG, month or _now().strftime('%Y-%m'), x.pid, books)}
+
+def cleanup_queue(month: str | None = None, person: str | None = None, books: Literal["personal", "business"] = "personal", limit: int = 15):
+    """List unreviewed transactions needing attention."""
+    with Ctx(person, books) as x:
+        return {**x.head(), 'items': health.cleanup_queue(x.conn, CFG, month or _now().strftime('%Y-%m'), x.pid, books, limit)}
+
+def suggest_rules(person: str | None = None, books: Literal["personal", "business"] = "personal"):
+    """Suggest merchant rules from repeated individual decisions."""
+    with Ctx(person, books) as x:
+        return {**x.head(), **health.rule_suggestions(x.conn, CFG, x.pid, books)}
+
 TOOLS = [financial_snapshot, investing_and_saving, cashflow, spending_by_category, search_transactions,
          recurring_bills, budget_status, recent_activity, affordability_check, business_profit_and_loss, money_flow, goals_status,
-         event_costs]
+         event_costs, explain_transaction, accuracy_audit, merchant_profile, propose_flow, propose_recategorize, propose_merchant_rule,
+         propose_business, propose_mark_reviewed, propose_fact, data_health, cleanup_queue, suggest_rules]

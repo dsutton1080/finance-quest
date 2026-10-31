@@ -7,6 +7,7 @@ import { useSearchParams } from "react-router-dom";
 import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BUSINESS,
+  FLOW_LABELS,
   Account,
   Category,
   fmtUsd,
@@ -288,6 +289,11 @@ export default function Transactions() {
           ))}
         </select>
       </label>
+      <label className="min-w-0 text-xs text-slate-400">Counts as
+        <select aria-label="Counts as" value={flows} onChange={e => { setFlows(e.target.value); resetPage(); }} className={`${field} mt-1`}>
+          <option value="">All flows</option>{Object.entries(FLOW_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+      </label>
       <label className="min-w-0 text-xs text-slate-400">
         From
         <input
@@ -497,7 +503,7 @@ export default function Transactions() {
                 </thead>
                 <tbody className="divide-y divide-slate-800">
                   {current.transactions.map((t) => (
-                    <tr key={t.transaction_id}>
+                    <tr key={t.transaction_id} data-transaction-id={t.transaction_id}>
                       <td className="whitespace-nowrap py-2 pr-2 text-slate-400">
                         {t.date}
                       </td>

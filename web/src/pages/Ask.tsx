@@ -1,6 +1,6 @@
 import Sheet from "../components/Sheet";
 import { installAskViewport } from "../lib/askViewport";
-import { maskMoneyText } from "../lib/display";
+import { formatMoney, maskMoneyText } from "../lib/display";
 import { useBalanceVisibility } from "../lib/useBalanceVisibility";
 import Icon from "../components/Icon";
 import { EmptyState } from "../components/PageState";
@@ -17,6 +17,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   BUSINESS,
+  Proposal, proposalAction, ApiError,
   ChatMessage,
   ChatSummary,
   deleteConversation,
@@ -61,7 +62,10 @@ export default function Ask() {
   const [convs, setConvs] = useState<ChatSummary[]>([]);
   const [convId, setConvId] = useState<number | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [input, setInput] = useState("");
+  const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [input, setInput] = useState(() => new URLSearchParams(window.location.search).get("q") || "");
   const [busy, setBusy] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -138,6 +142,7 @@ export default function Ask() {
       nearBottom.current = true;
       setConvId(id);
       setTurns(c.messages);
+      setProposals(c.proposals);
     } catch (e) {
       if (alive.current && request === openRequest.current) reportError(e);
     }
@@ -150,6 +155,7 @@ export default function Ask() {
     setShowLatest(false);
     setConvId(null);
     setTurns([]);
+    setProposals([]);
     setShowHistory(false);
   }
 
@@ -202,6 +208,10 @@ export default function Ask() {
               tools: [...t.tools, e.data.name],
               status: `Looking up ${toolLabel(e.data.name, e.data.args)}…`,
             }));
+          else if (e.event === "proposal") {
+            setProposals((p) => [...p, e.data]);
+            patch((t) => ({ ...t, tool_call_ids: [...(t.tool_call_ids ?? []), e.data.tool_call_id] }));
+          }
           else if (e.event === "delta")
             patch((t) => ({
               ...t,
@@ -227,6 +237,36 @@ export default function Ask() {
     }
   }
 
+  async function act(path: string, id?: number) {
+    setActionBusy(true); setActionError("");
+    try {
+      const result = await proposalAction(path);
+      const results = result.results ?? [result];
+      setProposals((all) => all.map((p) => {
+        const r = results.find((x: any) => x.id === p.id);
+        if (path.includes("/undo") && p.id === id) return { ...p, undone: true };
+        return r ? { ...p, ...r } : p;
+      }));
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && id != null && path.endsWith("/apply"))
+        setProposals((all) => all.map((p) => p.id === id ? { ...p, status: "stale" } : p));
+      else setActionError(e instanceof Error ? e.message : String(e));
+    } finally { setActionBusy(false); }
+  }
+  function impact(p: Proposal) {
+    const x = p.impact;
+    const parts = [];
+    const count = x.txn_count ?? x.affected?.count ?? x.count;
+    const amount = x.total_amount ?? x.affected?.amount ?? x.amount;
+    if (count != null) parts.push(`${count} ${count === 1 ? "transaction" : "transactions"}`);
+    if (amount != null) parts.push(formatMoney(Number(amount)));
+    if (x.currently_differ != null) parts.push(`${x.currently_differ} changing`);
+    if (x.already_reviewed != null) parts.push(`${x.already_reviewed} already reviewed`);
+    if (p.kind === "fact") parts.push("Save to household facts");
+    if (x.category_after) parts.push(`${Object.keys(x.by_category_before ?? x.categories_before ?? {}).join(", ") || "Category"} → ${x.category_after}`);
+    if (x.other_transactions_affected?.count) parts.push(`also changes ${x.other_transactions_affected.count} other ${(x.merchant_keys ?? []).join(", ")} transactions`);
+    return parts.join(" · ");
+  }
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     send(input);
@@ -265,7 +305,7 @@ export default function Ask() {
       <button
         onClick={newChat}
         disabled={busy}
-        className="mb-3 w-full rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+        className="mb-3 w-full rounded-md bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
       >
         + New chat
       </button>
@@ -348,7 +388,7 @@ export default function Ask() {
               </p>
               <p className="mt-1 text-xs text-slate-500">
                 Name a person (“show all of {other}'s…”) or say “we/us” for
-                both. Answers are read-only and use synced bank data.
+                both. Answers use synced bank data; suggested fixes only apply when you tap Apply.
               </p>
               <div className="mx-auto mt-4 flex max-w-xl flex-wrap justify-center gap-2">
                 {suggestions.map((s) => (
@@ -363,6 +403,10 @@ export default function Ask() {
               </div>
             </div>
           )}
+          {proposals.filter((p) => p.status === "pending").length >= 2 && (
+            <button disabled={actionBusy} onClick={() => act(`/chat/conversations/${convId}/proposals/apply-all`)} className="rounded bg-emerald-700 px-3 py-2 text-sm">Apply all ({proposals.filter((p) => p.status === "pending").length})</button>
+          )}
+          {actionError && <p role="alert" className="text-sm text-red-300">{actionError}</p>}
           {turns.map((t, i) =>
             t.role === "user" ? (
               <div key={i} className="flex justify-end">
@@ -387,6 +431,14 @@ export default function Ask() {
                     </ReactMarkdown>
                   </div>
                 )}
+                {proposals.filter((p) => t.tool_call_ids?.includes(p.tool_call_id) || (!turns.some((turn) => turn.tool_call_ids?.includes(p.tool_call_id)) && i === turns.map((turn) => turn.role).lastIndexOf("assistant"))).map((p) => (
+                  <div key={p.id} className="mt-3 rounded-lg border border-slate-700 bg-slate-800 p-3 text-sm" aria-live="polite">
+                    <p className="font-medium">{p.title}</p><p className="mt-1 text-slate-300">{maskMoneyText(impact(p))}</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {p.status === "pending" ? <><button disabled={actionBusy} onClick={() => act(`/proposals/${p.id}/apply`, p.id)} className="rounded bg-emerald-700 px-3 py-2 disabled:opacity-50">Apply</button><button disabled={actionBusy} onClick={() => act(`/proposals/${p.id}/dismiss`, p.id)} className="rounded border border-slate-600 px-3 py-2 disabled:opacity-50">Dismiss</button></> : p.status === "applied" ? <><span>{p.undone ? "Undone" : "Applied"}</span>{!p.undone && p.batch_id && <button disabled={actionBusy} onClick={() => act(`/changes/${p.batch_id}/undo`, p.id)} className="underline">Undo</button>}</> : <span>{p.status === "stale" ? "Out of date — ask again" : "Dismissed"}</span>}
+                    </div>
+                  </div>
+                ))}
                 {t.pending && t.status && (
                   <p className="animate-pulse text-sm text-slate-400">
                     {maskMoneyText(t.status)}
@@ -437,7 +489,7 @@ export default function Ask() {
             <button
               type="submit"
               disabled={!input.trim()}
-              className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+              className="rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
             >
               Send
             </button>

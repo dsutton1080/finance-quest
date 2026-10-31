@@ -18,6 +18,23 @@ def flows(txns):
     return {x["transaction_id"]: x["flow"] for x in txns}
 
 
+def test_flow_reasons_and_unchanged_buckets():
+    rows = [t("out", "2026-05-01", 500, "LOAN_PAYMENTS", data.CARD_PAYMENT),
+            t("in", "2026-05-01", -500, "LOAN_PAYMENTS", data.CARD_PAYMENT, kind="credit"),
+            t("pattern", "2026-05-01", 1, "OTHER", name="autosave"),
+            t("refund", "2026-05-01", -2, "GENERAL_MERCHANDISE", kind="credit", name="refund"),
+            t("incoming", "2026-05-01", -3, "LOAN_PAYMENTS", kind="credit", name="payment"),
+            t("unlinked", "2026-05-01", 4, "LOAN_PAYMENTS", data.CARD_PAYMENT),
+            t("invest", "2026-05-01", 5, "TRANSFER_OUT", data.INVESTMENT_OUT),
+            t("income", "2026-05-01", -6, "INCOME"),
+            t("transfer", "2026-05-01", 7, "TRANSFER_OUT"),
+            t("spend", "2026-05-01", 8, "FOOD_AND_DRINK")]
+    data.classify(rows, CFG)
+    assert [r["flow"] for r in rows] == ["internal", "internal", "internal", "spending", "internal", "card_payment_unlinked", "investment", "income", "external_transfer_out", "spending"]
+    assert [r["flow_reason"]["code"] for r in rows] == ["matched_transfer", "matched_transfer", "internal_pattern", "card_refund", "incoming_card_payment", "card_payment_unlinked", "investment", "income", "plaid_transfer_category", "default_spending"]
+    assert rows[0]["flow_reason"]["detail"][0]["transaction_id"] == "in"
+
+
 def test_linked_card_payment_is_internal_unlinked_is_spending():
     f = flows([
         t("out", "2026-05-01", 500, "LOAN_PAYMENTS", data.CARD_PAYMENT),
@@ -269,3 +286,15 @@ def test_investing_summary_occasional_lump_sum_not_monthly():
     assert s["total_saved_and_invested_per_month"] == 350
     regular = [dict(m, invested=100.0) for m in months]
     assert data.investing_summary(cfg, {"avg_monthly_invested": 100.0, "avg_monthly_net": 150.0}, regular)["bank_investing_pattern"] == "regular"
+
+
+def test_flow_override_rule_precedence_and_sign():
+    rows = [t('override', '2026-05-01', 5, 'TRANSFER_OUT', name='Zelle Pat'),
+            t('rule', '2026-05-02', 6, 'TRANSFER_OUT', name='Zelle Pat'),
+            t('incompatible', '2026-05-03', -7, 'TRANSFER_IN', name='Zelle Pat')]
+    rows[0].update(flow_override='internal', flow_rule='external_transfer_out')
+    rows[1]['flow_rule'] = 'spending'
+    rows[2]['flow_rule'] = 'investment'
+    data.classify(rows, CFG)
+    assert [r['flow'] for r in rows] == ['internal', 'spending', 'other_inflow']
+    assert [r['flow_reason']['code'] for r in rows] == ['flow_override', 'flow_rule', 'plaid_transfer_category']

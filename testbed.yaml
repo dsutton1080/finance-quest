@@ -26,3 +26,7 @@ tests:
   web:
     cwd: web
     run: npm run test && npx tsc --noEmit -p tsconfig.app.json && npx tsc --noEmit -p tsconfig.node.json
+  e2e:
+    cwd: web
+    run: npx playwright test
+    needs: up

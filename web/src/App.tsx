@@ -16,6 +16,7 @@ const Recurring = lazy(() => import("./pages/Recurring"));
 const Budgets = lazy(() => import("./pages/Budgets"));
 const NetWorth = lazy(() => import("./pages/NetWorth"));
 const Settings = lazy(() => import("./pages/Settings"));
+const Cleanup = lazy(() => import("./pages/Cleanup"));
 const Ask = lazy(() => import("./pages/Ask"));
 const Goals = lazy(() => import("./pages/Goals"));
 const Recap = lazy(() => import("./pages/Recap"));
@@ -33,6 +34,7 @@ const NAV = [
   { to: "/goals", label: "Goals" },
   { to: "/recap", label: "Recap" },
   { to: "/settings", label: "Settings" },
+  { to: "/cleanup", label: "Clean up" },
 ];
 
 export default function App() {
@@ -153,6 +155,7 @@ export default function App() {
               <Route path="/recap" element={<Recap />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/ask" element={<Ask />} />
+              <Route path="/cleanup" element={<Cleanup />} />
               <Route
                 path="*"
                 element={

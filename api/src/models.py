@@ -53,3 +53,14 @@ class BusinessPatch(BaseModel):
 
 class BusinessLabelPut(BaseModel):
     business_label: str = Field(min_length=1, max_length=24)
+
+class FlowPatch(BaseModel):
+    flow: str | None
+    apply_to_merchant: bool = False
+
+class FlowRulePut(BaseModel):
+    flow: str
+
+class ReviewedBatch(BaseModel):
+    transaction_ids: list[str] = Field(max_length=200)
+    reviewed: bool

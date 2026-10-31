@@ -11,6 +11,9 @@ import {
   useSettingsRead,
 } from "../components/SettingsUI";
 import AlertSettings from "../components/AlertSettings";
+import HouseholdFacts from "../components/HouseholdFacts";
+import FlowRules from "../components/FlowRules";
+import RecentChanges from "../components/RecentChanges";
 import {
   BusinessSettings,
   ConnectionsSettings,
@@ -24,6 +27,9 @@ const sections = {
   people: "People & this device",
   business: "Shared business",
   advanced: "Sync & snapshots",
+  changes: "Recent changes",
+  flows: "Counts-as rules",
+  facts: "Household facts",
 } as const;
 const HOME_TABS = [["/", "Dashboard"], ["/transactions", "Transactions"], ["/budgets", "Budgets"], ["/ask", "Ask"]] as const;
 type Section = keyof typeof sections;
@@ -83,6 +89,9 @@ function MenuIcon({ type }: { type: Section }) {
         <path d="M20 7a9 9 0 1 0 1 8M20 3v5h-5" />
       </>
     ),
+    facts: <><path d="M4 4h16v16H4zM7 8h10M7 12h10M7 16h6" /></>,
+    flows: <><path d="M4 8h16M4 16h16M15 4l5 4-5 4M9 12l-5 4 5 4" /></>,
+    changes: <><path d="M12 6v6l4 2" /><circle cx="12" cy="12" r="9" /></>,
   };
   return (
     <svg
@@ -219,6 +228,9 @@ export default function Settings() {
           </nav>
           <h2 className="pt-2 text-xs font-medium text-slate-400">Advanced</h2>
           <nav aria-label="Advanced settings" className="settings-panel !py-0">
+            <MenuRow section="facts" detail="Manage household financial facts" icon={<MenuIcon type="facts" />} />
+            <MenuRow section="flows" detail="Manage merchant counts-as rules" icon={<MenuIcon type="flows" />} />
+            <MenuRow section="changes" detail="Review and undo changes" icon={<MenuIcon type="changes" />} />
             <MenuRow
               section="advanced"
               detail="Scheduled syncs & manual actions"
@@ -239,6 +251,12 @@ export default function Settings() {
         <PeopleSettings key={section} />
       ) : section === "business" ? (
         <BusinessSettings key={section} />
+      ) : section === "facts" ? (
+        <HouseholdFacts />
+      ) : section === "flows" ? (
+        <FlowRules />
+      ) : section === "changes" ? (
+        <RecentChanges />
       ) : (
         <SyncSettings key={section} />
       )}

@@ -7,6 +7,9 @@ services:
     command: >-
       sh -c 'test -f /data/finance.db || cp /seed/finance.db /data/finance.db'
 
+  llm-stub:
+    build: ./testbed/llm-stub
+
   api:
     build:
       context: ./api
@@ -28,7 +31,7 @@ services:
       PLAID_ENV: sandbox
       ALLOW_PRODUCTION_LINK: "0"
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
-      LLM_BASE_URL: http://invalid.test/v1
+      LLM_BASE_URL: http://llm-stub:8000/v1
       LLM_MODEL: test-model
 
   web:

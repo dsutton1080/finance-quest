@@ -272,6 +272,31 @@ ALTER TABLE recurring_streams ADD COLUMN cancelled_at TEXT;
 CREATE INDEX idx_transactions_reviewed_date ON transactions(reviewed_at, date);
 """,
 
+    7: """
+CREATE TABLE change_log (id INTEGER PRIMARY KEY, batch_id TEXT NOT NULL, created_at TEXT NOT NULL, actor TEXT NOT NULL CHECK(actor IN ('user','agent')), source TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, field TEXT NOT NULL, old_value TEXT, new_value TEXT, undone_at TEXT, undo_batch_id TEXT);
+CREATE INDEX idx_change_log_batch ON change_log(batch_id);
+CREATE INDEX idx_change_log_created ON change_log(created_at);
+""",
+    8: """
+CREATE TABLE chat_proposals (
+    id INTEGER PRIMARY KEY,
+    conversation_id INTEGER NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+    message_id TEXT,
+    tool_call_id TEXT,
+    kind TEXT NOT NULL,
+    params TEXT NOT NULL,
+    title TEXT NOT NULL,
+    impact TEXT NOT NULL,
+    before TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','applied','dismissed','stale')),
+    batch_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_chat_proposals_conversation ON chat_proposals(conversation_id, id);
+""",
+    10: """ALTER TABLE transactions ADD COLUMN flow_override TEXT; CREATE TABLE flow_rules (merchant_normalized TEXT PRIMARY KEY, flow TEXT NOT NULL, created_at TEXT NOT NULL);""",
+    9: "CREATE TABLE household_facts (fact_id TEXT PRIMARY KEY, person_id INTEGER REFERENCES people(id), text TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);",
 }
 
 

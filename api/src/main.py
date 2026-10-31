@@ -19,9 +19,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
 from . import recurring, books as book_rules
+from .flows import OVERRIDABLE_FLOWS, FLOW_LABELS, compatible
+from .models import FlowPatch, FlowRulePut, ReviewedBatch
 from .merchants import display_name
 from .books import Books
-from . import chat, db, networth
+from . import chat, db, networth, proposals
+from .classification_writes import Writer, decode
 from .categorize import PFC_PRIMARY, UNCATEGORIZED, effective_category, is_valid_category, normalize_merchant
 from .config import Settings, get_settings
 from .models import BusinessPatch, BusinessLabelPut, BudgetPut, CategoryPatch, ChatRequest, LinkExchangeRequest, LinkTokenRequest, OwnerPatch, PersonPut, ReviewedPatch, RecurringCancelPatch
@@ -367,17 +370,19 @@ async def transactions(
         _date_range(start, end)
         all_txns = data._load_txns(conn)
         data.classify(all_txns, cfg)
-        flow_map = {t["transaction_id"]: t["flow"] for t in all_txns}
+        flow_map = {t["transaction_id"]: t for t in all_txns}
+        flow_rules = {r[0]: r[1] for r in conn.execute("SELECT merchant_normalized, flow FROM flow_rules")}
         # Retain owner-flow annotations for excluded legs; single-person peer
         # transfers otherwise follow the same classification as agent reports.
         if person is not None and books == "personal":
-            flow_map.update({t["transaction_id"]: t["flow"] for t in
+            flow_map.update({t["transaction_id"]: t for t in
                              data.load_classified(conn, cfg, person_id=person, books=books)})
 
     out = []
     for r in rows:
         d = book_rules.annotate(dict(r), merchant_rules)
-        d["flow"] = flow_map.get(d["transaction_id"])
+        classified = flow_map.get(d["transaction_id"], {})
+        d.update({k: classified.get(k) for k in ("flow", "flow_source", "flow_label")})
         # Events span both books: a business expense on a trip still counts.
         if event_id is None and not any_books and not book_rules.in_books(d, books):
             continue
@@ -391,9 +396,9 @@ async def transactions(
         if d["pending"]:
             # Provisional singleton classification must never change settled
             # transfer associations or contribute to the Flow-compatible totals.
-            provisional = {**d, "category": cat}
+            provisional = {**d, "category": cat, "flow_rule": flow_rules.get(merchant_key)}
             data.classify([provisional], cfg)
-            d["flow"] = provisional["flow"]
+            d.update({k: provisional[k] for k in ("flow", "flow_source", "flow_label")})
         label = {
             "income": "Income", "card_payment_unlinked": "Card payment", "internal": "Transfer",
             "external_transfer_out": "Transfer", "other_inflow": "Unclassified inflow",
@@ -455,6 +460,52 @@ async def transactions(
             "has_more": has_more, "next_cursor": next_cursor}
 
 
+@app.patch("/transactions/{transaction_id}/flow")
+async def patch_flow(transaction_id: str, patch: FlowPatch):
+    if patch.flow is not None and patch.flow not in OVERRIDABLE_FLOWS:
+        raise HTTPException(422, "unknown flow")
+    with db.connect(get_settings().db_path) as conn:
+        row = conn.execute("SELECT amount, merchant_name, name FROM transactions WHERE transaction_id=?", (transaction_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "unknown transaction")
+        if patch.flow is not None and not compatible(patch.flow, row['amount']):
+            raise HTTPException(422, "flow incompatible with transaction amount")
+        writer = Writer(conn, 'user', 'web')
+        writer.set('transaction', transaction_id, 'flow_override', patch.flow)
+        key = normalize_merchant(row['merchant_name'] or row['name'])
+        if patch.apply_to_merchant and patch.flow is not None and key:
+            writer.set('merchant_flow_rule', key, 'flow', patch.flow)
+        conn.commit()
+    return {'transaction_id': transaction_id, 'flow': patch.flow}
+
+
+@app.get("/flow-rules")
+async def get_flow_rules():
+    with db.connect(get_settings().db_path) as conn:
+        return [dict(r) for r in conn.execute("SELECT * FROM flow_rules ORDER BY merchant_normalized")]
+
+
+@app.put("/flow-rules/{merchant_key}")
+async def put_flow_rule(merchant_key: str, patch: FlowRulePut):
+    if patch.flow not in OVERRIDABLE_FLOWS:
+        raise HTTPException(422, "unknown flow")
+    key = normalize_merchant(merchant_key)
+    if not key: raise HTTPException(422, "empty merchant")
+    with db.connect(get_settings().db_path) as conn:
+        Writer(conn, 'user', 'web').set('merchant_flow_rule', key, 'flow', patch.flow)
+        conn.commit()
+    return {'merchant_normalized': key, 'flow': patch.flow}
+
+
+@app.delete("/flow-rules/{merchant_key}")
+async def delete_flow_rule(merchant_key: str):
+    key = normalize_merchant(merchant_key)
+    with db.connect(get_settings().db_path) as conn:
+        Writer(conn, 'user', 'web').set('merchant_flow_rule', key, 'flow', None)
+        conn.commit()
+    return {'merchant_normalized': key}
+
+
 @app.patch("/transactions/{transaction_id}/category")
 async def patch_category(transaction_id: str, patch: CategoryPatch):
     settings = get_settings()
@@ -467,19 +518,7 @@ async def patch_category(transaction_id: str, patch: CategoryPatch):
         ).fetchone()
         if not row:
             raise HTTPException(404, "unknown transaction")
-        conn.execute(
-            "UPDATE transactions SET category_override = ?, updated_at = ? WHERE transaction_id = ?",
-            (patch.category, db.utcnow(), transaction_id),
-        )
-        if patch.apply_to_merchant and patch.category is not None:
-            merchant_key = normalize_merchant(row["merchant_name"] or row["name"])
-            if merchant_key:
-                conn.execute(
-                    """INSERT INTO category_overrides (merchant_normalized, category, created_at)
-                       VALUES (?, ?, ?)
-                       ON CONFLICT(merchant_normalized) DO UPDATE SET category = excluded.category""",
-                    (merchant_key, patch.category, db.utcnow()),
-                )
+        Writer(conn, 'user', 'web').set_txn_category(transaction_id, patch.category, patch.apply_to_merchant)
         conn.commit()
     return {"transaction_id": transaction_id, "category": patch.category,
             "applied_to_merchant": patch.apply_to_merchant}
@@ -488,11 +527,11 @@ async def patch_category(transaction_id: str, patch: CategoryPatch):
 @app.patch("/transactions/{transaction_id}/reviewed")
 async def patch_reviewed(transaction_id: str, patch: ReviewedPatch):
     with db.connect(get_settings().db_path) as conn:
-        cur = conn.execute("UPDATE transactions SET reviewed_at=?, updated_at=? WHERE transaction_id=?",
-                           (db.utcnow() if patch.reviewed else None, db.utcnow(), transaction_id))
+        try:
+            Writer(conn, 'user', 'web').set_reviewed(transaction_id, patch.reviewed)
+        except KeyError:
+            raise HTTPException(404, "unknown transaction")
         conn.commit()
-    if cur.rowcount == 0:
-        raise HTTPException(404, "unknown transaction")
     return {"transaction_id": transaction_id, "reviewed": patch.reviewed}
 
 
@@ -933,16 +972,75 @@ async def chat_conversation(conv_id: int):
         rows = conn.execute(
             "SELECT role, content, tool_calls, created_at FROM chat_messages WHERE conversation_id = ? ORDER BY id",
             (conv_id,)).fetchall()
-    out, pending_tools = [], []
+    out, pending_tools, pending_call_ids = [], [], []
     for r in rows:
         if r["role"] == "assistant" and r["tool_calls"]:
             pending_tools += [c["function"]["name"].removeprefix(chat.TOOL_PREFIX) for c in json.loads(r["tool_calls"])]
+            pending_call_ids += [c["id"] for c in json.loads(r["tool_calls"])]
         if r["role"] == "user" or (r["role"] == "assistant" and (r["content"] or "").strip()):
             out.append({"role": r["role"], "content": r["content"], "created_at": r["created_at"],
-                        "tools": pending_tools if r["role"] == "assistant" else []})
+                        "tools": pending_tools if r["role"] == "assistant" else [],
+                        "tool_call_ids": pending_call_ids if r["role"] == "assistant" else []})
             if r["role"] == "assistant":
                 pending_tools = []
-    return {**dict(conv), "messages": out}
+                pending_call_ids = []
+    with db.connect(settings.db_path) as conn:
+        cards = proposals.listing(conn, conv_id)
+    return {**dict(conv), "messages": out, "proposals": cards}
+
+
+@app.get("/chat/conversations/{conv_id}/proposals")
+async def list_proposals(conv_id: int):
+    with db.connect(get_settings().db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chat_conversations WHERE id=?", (conv_id,)).fetchone():
+            raise HTTPException(404, "unknown conversation")
+        return {"proposals": proposals.listing(conn, conv_id)}
+
+
+@app.post("/proposals/{proposal_id}/apply")
+async def apply_proposal(proposal_id: int):
+    with db.connect(get_settings().db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM chat_proposals WHERE id=?", (proposal_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "unknown proposal")
+        if row['status'] != 'pending':
+            raise HTTPException(409, "proposal is not pending")
+        result = proposals.apply(conn, row)
+        conn.commit()
+        if result['status'] == 'stale':
+            return JSONResponse(status_code=409, content=result)
+        return result
+
+
+@app.post("/proposals/{proposal_id}/dismiss")
+async def dismiss_proposal(proposal_id: int):
+    with db.connect(get_settings().db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT status FROM chat_proposals WHERE id=?", (proposal_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "unknown proposal")
+        if row['status'] != 'pending':
+            raise HTTPException(409, "proposal is not pending")
+        conn.execute("UPDATE chat_proposals SET status='dismissed', updated_at=? WHERE id=?", (db.utcnow(), proposal_id))
+        conn.commit()
+    return {"id": proposal_id, "status": "dismissed"}
+
+
+@app.post("/chat/conversations/{conv_id}/proposals/apply-all")
+async def apply_all_proposals(conv_id: int):
+    results = []
+    with db.connect(get_settings().db_path) as conn:
+        if not conn.execute("SELECT 1 FROM chat_conversations WHERE id=?", (conv_id,)).fetchone():
+            raise HTTPException(404, "unknown conversation")
+        ids = [r[0] for r in conn.execute("SELECT id FROM chat_proposals WHERE conversation_id=? AND status='pending' ORDER BY created_at, id", (conv_id,))]
+        for proposal_id in ids:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM chat_proposals WHERE id=?", (proposal_id,)).fetchone()
+            if row and row['status'] == 'pending':
+                results.append(proposals.apply(conn, row))
+            conn.commit()
+    return {"results": results}
 
 
 @app.delete("/chat/conversations/{conv_id}")
@@ -980,8 +1078,9 @@ async def set_account_business(account_id: str, body: BusinessPatch):
     if body.is_business is None:
         raise HTTPException(422, "account is_business must be true or false")
     with db.connect(get_settings().db_path) as conn:
-        cur = conn.execute("UPDATE accounts SET is_business = ? WHERE account_id = ?", (int(body.is_business), account_id))
-        if cur.rowcount == 0:
+        try:
+            Writer(conn, 'user', 'web').set_account_business(account_id, body.is_business)
+        except KeyError:
             raise HTTPException(404, "unknown account")
         conn.commit()
     return {"account_id": account_id, "is_business": body.is_business}
@@ -999,12 +1098,10 @@ async def set_transaction_business(transaction_id: str, body: BusinessPatch):
         # Merchant mode edits the rule and clears this transaction's override,
         # so future rule changes also affect this row. Other explicit overrides win.
         override = None if body.apply_to_merchant else body.is_business
-        conn.execute("UPDATE transactions SET business_override = ?, updated_at = ? WHERE transaction_id = ?", (override, db.utcnow(), transaction_id))
+        writer = Writer(conn, 'user', 'web')
+        writer.set_txn_business(transaction_id, override)
         if body.apply_to_merchant:
-            if body.is_business is None:
-                conn.execute("DELETE FROM business_rules WHERE merchant_normalized = ?", (key,))
-            else:
-                conn.execute("INSERT INTO business_rules VALUES (?, ?, ?) ON CONFLICT(merchant_normalized) DO UPDATE SET is_business = excluded.is_business", (key, int(body.is_business), db.utcnow()))
+            writer.set_merchant_business_rule(key, body.is_business)
         conn.commit()
     return {"transaction_id": transaction_id, "is_business": body.is_business, "applied_to_merchant": body.apply_to_merchant}
 
@@ -1056,3 +1153,178 @@ app.include_router(dashboard_router)
 
 from .events import router as events_router
 app.include_router(events_router)
+
+
+def _change_summary(conn, row, old, new):
+    def label(value):
+        if value is None:
+            return '(none)'
+        if row['field'] in ('flow', 'flow_override'):
+            return FLOW_LABELS.get(value, value)
+        if row['field'] in ('category', 'category_override'):
+            return PFC_PRIMARY.get(value, 'Uncategorized' if value == UNCATEGORIZED else value)
+        return str(value)
+    if row['entity_type'] == 'household_fact':
+        if new is None:
+            return f"Removed fact: {old['text']}"
+        person = conn.execute('SELECT name FROM people WHERE id=?', (new['person_id'],)).fetchone() if new['person_id'] is not None else None
+        return f"Fact for {person[0] if person else 'Shared'}: {new['text']}"
+    if row['field'] == 'reviewed_at':
+        return 'Marked reviewed' if new else 'Marked unreviewed'
+    change = f'{label(old)} → {label(new)}'
+    if row['field'] in ('flow', 'flow_override'):
+        change = f'counts as {label(old) if old is not None else "Automatic"} → {label(new) if new is not None else "Automatic"}'
+    if row['entity_type'].startswith('merchant_'):
+        return f"Rule for '{row['entity_id']}': {change}"
+    if row['entity_type'] == 'account':
+        account = conn.execute('SELECT name FROM accounts WHERE account_id=?', (row['entity_id'],)).fetchone()
+        return f"{account[0] if account else row['entity_id']}: {change}"
+    txn = conn.execute('SELECT merchant_name,name,date,amount FROM transactions WHERE transaction_id=?', (row['entity_id'],)).fetchone()
+    if not txn:
+        return f"{row['entity_id']}: {change}"
+    day = date.fromisoformat(txn['date'])
+    return f"{display_name(txn['merchant_name'] or txn['name'])} · {day.strftime('%b')} {day.day} · ${abs(txn['amount']):.2f}: {change}"
+
+
+@app.get('/changes')
+async def changes(limit: int = Query(20, ge=1, le=100), before: str | None = None):
+    with db.connect(get_settings().db_path) as conn:
+        batches = conn.execute('SELECT batch_id, MAX(created_at) AS created_at, MAX(id) AS last_id FROM change_log WHERE (? IS NULL OR created_at < ?) GROUP BY batch_id ORDER BY created_at DESC, last_id DESC LIMIT ?', (before, before, limit + 1)).fetchall()
+        result = []
+        for batch in batches[:limit]:
+            rows = conn.execute('SELECT * FROM change_log WHERE batch_id=? ORDER BY id', (batch['batch_id'],)).fetchall()
+            first = rows[0]
+            undo = conn.execute('SELECT batch_id FROM change_log WHERE undo_batch_id=? LIMIT 1', (batch['batch_id'],)).fetchone()
+            items = []
+            for row in rows:
+                old, new = decode(row['old_value']), decode(row['new_value'])
+                items.append(dict(entity_type=row['entity_type'], entity_id=row['entity_id'], field=row['field'], old=old, new=new, summary=_change_summary(conn, row, old, new)))
+            result.append(dict(batch_id=batch['batch_id'], created_at=first['created_at'], actor=first['actor'], source=first['source'], undone=bool(first['undone_at']), undo_of=undo[0] if undo else None, items=items))
+        return {'batches': result, 'next_cursor': batches[limit-1]['created_at'] if len(batches) > limit else None}
+
+
+@app.post('/changes/{batch_id}/undo')
+async def undo_change(batch_id: str):
+    with db.connect(get_settings().db_path) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        rows = conn.execute('SELECT * FROM change_log WHERE batch_id=? ORDER BY id DESC', (batch_id,)).fetchall()
+        if not rows:
+            raise HTTPException(404, 'unknown batch')
+        if any(row['undone_at'] for row in rows):
+            raise HTTPException(409, 'batch already undone')
+        writer = Writer(conn, 'user', 'undo')
+        conflicts = []
+        simulated = {}
+        for row in rows:
+            key = (row['entity_type'], row['entity_id'], row['field'])
+            try:
+                current = simulated[key] if key in simulated else writer.current(*key)
+            except KeyError:
+                conflicts.append(dict(entity_type=key[0], entity_id=key[1], field=key[2], current=None, expected=decode(row['new_value'])))
+                continue
+            if current != decode(row['new_value']):
+                conflicts.append(dict(entity_type=key[0], entity_id=key[1], field=key[2], current=current, expected=decode(row['new_value'])))
+            simulated[key] = decode(row['old_value'])
+        if conflicts:
+            raise HTTPException(409, {'message': 'Changes conflict with current values', 'conflicts': conflicts})
+        for row in rows:
+            writer.set(row['entity_type'], row['entity_id'], row['field'], decode(row['old_value']))
+        conn.execute('UPDATE change_log SET undone_at=?, undo_batch_id=? WHERE batch_id=?', (db.utcnow(), writer.batch_id, batch_id))
+        conn.commit()
+        return {'batch_id': writer.batch_id, 'undo_of': batch_id}
+
+from pydantic import BaseModel, field_validator
+from uuid import uuid4
+
+class FactInput(BaseModel):
+    person_id: int | None = None
+    text: str
+
+    @field_validator('text')
+    @classmethod
+    def valid_text(cls, value):
+        value = value.strip()
+        if not value or len(value) > 500:
+            raise ValueError('Fact must contain 1 to 500 characters')
+        return value
+
+@app.get('/facts')
+async def get_facts():
+    with db.connect(get_settings().db_path) as conn:
+        groups = [{'person_id': p['id'], 'name': p['name'], 'facts': []} for p in conn.execute('SELECT id, name FROM people ORDER BY id')]
+        groups.append({'person_id': None, 'name': 'Shared', 'facts': []})
+        for row in conn.execute('SELECT fact_id, person_id, text, created_at, updated_at FROM household_facts ORDER BY created_at, fact_id'):
+            next(g for g in groups if g['person_id'] == row['person_id'])['facts'].append(dict(row))
+        cfg = chat.finance_tools().CFG
+        legacy = cfg.notes_path.read_text().strip() if cfg.notes_path and cfg.notes_path.exists() else ''
+        return {'groups': groups, 'legacy_notes': legacy}
+
+async def _write_fact(fact_id, value, existing):
+    with db.connect(get_settings().db_path) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        writer = Writer(conn, 'user', 'web')
+        if existing and writer.current('household_fact', fact_id, 'fact') is None:
+            raise HTTPException(404, 'Unknown fact')
+        if value and value.person_id is not None and not conn.execute('SELECT 1 FROM people WHERE id=?', (value.person_id,)).fetchone():
+            raise HTTPException(422, 'Unknown person')
+        writer.set('household_fact', fact_id, 'fact', value.model_dump() if value else None)
+        conn.commit()
+        return {'fact_id': fact_id, 'batch_id': writer.batch_id}
+
+@app.post('/facts')
+async def create_fact(value: FactInput):
+    return await _write_fact(uuid4().hex, value, False)
+
+@app.put('/facts/{fact_id}')
+async def update_fact(fact_id: str, value: FactInput):
+    return await _write_fact(fact_id, value, True)
+
+@app.delete('/facts/{fact_id}')
+async def delete_fact(fact_id: str):
+    return await _write_fact(fact_id, None, True)
+
+@app.get('/data-health')
+async def get_data_health(month: str | None = None, person: int | None = None, books: Books = 'personal'):
+    data, cfg = _finance_data()
+    from finance_mcp import health
+    settings = get_settings()
+    person = _person(settings, person) if books == 'personal' else None
+    try:
+        with db.connect(settings.db_path) as conn:
+            return health.data_health(conn, cfg, month or date.today().strftime('%Y-%m'), person, books)
+    except (ValueError, TypeError):
+        raise HTTPException(422, 'month must be YYYY-MM')
+
+@app.get('/cleanup-queue')
+async def get_cleanup_queue(month: str | None = None, person: int | None = None, books: Books = 'personal', limit: int = Query(50, ge=0, le=200)):
+    data, cfg = _finance_data()
+    from finance_mcp import health
+    settings = get_settings()
+    person = _person(settings, person) if books == 'personal' else None
+    try:
+        with db.connect(settings.db_path) as conn:
+            return {'items': health.cleanup_queue(conn, cfg, month or date.today().strftime('%Y-%m'), person, books, limit)}
+    except (ValueError, TypeError):
+        raise HTTPException(422, 'month must be YYYY-MM')
+
+@app.get('/rule-suggestions')
+async def get_rule_suggestions(person: int | None = None, books: Books = 'personal'):
+    data, cfg = _finance_data()
+    from finance_mcp import health
+    settings = get_settings()
+    person = _person(settings, person) if books == 'personal' else None
+    with db.connect(settings.db_path) as conn:
+        return health.rule_suggestions(conn, cfg, person, books)
+
+@app.post('/transactions/reviewed-batch')
+async def reviewed_batch(body: ReviewedBatch):
+    with db.connect(get_settings().db_path) as conn:
+        ids = list(dict.fromkeys(body.transaction_ids))
+        found = {r[0] for r in conn.execute('SELECT transaction_id FROM transactions WHERE transaction_id IN (%s)' % ','.join('?' for _ in ids), ids)} if ids else set()
+        missing = [i for i in ids if i not in found]
+        if missing:
+            raise HTTPException(404, detail={'unknown_ids': missing})
+        writer = Writer(conn, 'user', 'web')
+        for txn in ids: writer.set_reviewed(txn, body.reviewed)
+        conn.commit()
+        return {'transaction_ids': ids, 'reviewed': body.reviewed, 'batch_id': writer.batch_id}

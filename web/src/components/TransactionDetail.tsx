@@ -7,6 +7,8 @@ import {
   getEvents,
   patchBusiness,
   patchCategory,
+  patchFlow,
+  FLOW_LABELS,
   patchReviewed,
   setTransactionEvent,
   Transaction,
@@ -39,6 +41,7 @@ export default function TransactionDetail({
     [categoryMerchant, setCategoryMerchant] = useState(false);
   const [business, setBusiness] = useState(String(t.effective_business)),
     [businessMerchant, setBusinessMerchant] = useState(false);
+  const [flow, setFlow] = useState(t.flow_override ?? ""), [flowMerchant, setFlowMerchant] = useState(false);
   const [eventId, setEventId] = useState(String(t.event_id ?? ""));
   const events = useReport("events", () => getEvents());
   const [busy, setBusy] = useState(false),
@@ -223,6 +226,18 @@ export default function TransactionDetail({
             </button>
           )}
         </div>
+      </fieldset>
+      <fieldset disabled={busy} className="mt-5 space-y-3 border-t border-slate-700 pt-4">
+        <legend className="pr-2 font-medium">Counts as</legend>
+        <p className="text-sm text-slate-400">{t.flow_label} · {({auto: "Automatic", override: "Your choice", rule: "Merchant rule"})[t.flow_source]}</p>
+        <label className="block text-sm">Counts as
+          <select aria-label="Counts as" value={flow} onChange={e => setFlow(e.target.value)} className={`${field} mt-1 min-h-11`}>
+            <option value="">Automatic</option>
+            {Object.entries(FLOW_LABELS).filter(([key]) => ["spending", "internal"].includes(key) || (t.amount < 0 ? ["income", "other_inflow"].includes(key) : t.amount > 0 && ["investment", "external_transfer_out"].includes(key))).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={flowMerchant} onChange={e => setFlowMerchant(e.target.checked)} />Apply to all {displayName(t.merchant_name || t.name)}</label>
+        <button className="min-h-11 rounded-lg bg-emerald-700 px-3 text-sm" onClick={() => save(() => patchFlow(t.transaction_id, flow || null, flowMerchant))}>Save counts as</button>
       </fieldset>
       <fieldset
         disabled={busy}
