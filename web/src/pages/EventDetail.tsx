@@ -1,3 +1,4 @@
+import { undoChange } from "../lib/api";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import Sheet from "../components/Sheet";
@@ -40,6 +41,8 @@ export default function EventDetail() {
   );
   const categories = useReport("categories", () => getCategories(null));
   const [detail, setDetail] = useState<Transaction | null>(null);
+  const [ruleBatch, setRuleBatch] = useState("");
+  const [ruleError, setRuleError] = useState("");
   const [editing, setEditing] = useState(false);
   const adding = params.get("add") === "1";
   const setAdding = (on: boolean) =>
@@ -58,6 +61,8 @@ export default function EventDetail() {
   return (
     <div className="compact-page space-y-3">
       <BackLink />
+      {ruleBatch && <p role="status" className="text-sm">Rule saved. <button className="min-h-11 text-emerald-300" onClick={() => void undoChange(ruleBatch).then(() => { setRuleBatch(""); reload(); }).catch(e => setRuleError(String(e)))}>Undo</button></p>}
+      {ruleError && <p role="alert" className="text-red-300">{ruleError}</p>}
       <header className="flex items-start gap-3">
         <span
           aria-hidden="true"
@@ -125,6 +130,7 @@ export default function EventDetail() {
           txn={detail}
           categories={categories.data?.categories ?? []}
           onClose={() => setDetail(null)}
+          onRuleSaved={batch => { setRuleBatch(batch); setDetail(null); reload(); }}
           onSaved={() => {
             setDetail(null);
             reload();

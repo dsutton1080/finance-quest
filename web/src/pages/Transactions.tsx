@@ -1,3 +1,4 @@
+import { undoChange } from "../lib/api";
 import { displayName } from "../lib/display";
 import { useBalanceVisibility } from "../lib/useBalanceVisibility";
 import TransactionRow, { Amount } from "../components/TransactionRow";
@@ -43,6 +44,7 @@ export default function Transactions() {
   }, [params, setView]);
   const [accounts, setAccounts] = useState<Account[]>([]),
     [categories, setCategories] = useState<Category[]>([]);
+  const [ruleBatch, setRuleBatch] = useState("");
   const [detail, setDetail] = useState<Transaction | null>(null),
     [editing, setEditing] = useState<Transaction | null>(null),
     [businessEditing, setBusinessEditing] = useState<Transaction | null>(null);
@@ -605,6 +607,7 @@ export default function Transactions() {
           </button>
         </Sheet>
       )}
+      {ruleBatch && <p role="status" className="rounded-lg bg-slate-800 p-3">Rule saved. <button className="min-h-11 text-emerald-300" onClick={() => void undoChange(ruleBatch).then(() => { setRuleBatch(""); saved(); })}>Undo</button></p>}
       {detail && (
         <TransactionDetail
           key={detail.transaction_id}
@@ -612,6 +615,7 @@ export default function Transactions() {
           categories={categories}
           onClose={() => setDetail(null)}
           onSaved={saved}
+          onRuleSaved={batch => { setRuleBatch(batch); saved(); }}
         />
       )}
       {editing && (

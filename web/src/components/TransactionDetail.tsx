@@ -1,6 +1,7 @@
 import { displayName } from "../lib/display";
 import { useBalanceVisibility } from "../lib/useBalanceVisibility";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { ruleTitle } from "../lib/rules";
 import {
   Category,
   fmtUsd,
@@ -16,11 +17,13 @@ import {
 import { useReport } from "../lib/useReport";
 import { Owner } from "../lib/people";
 import Sheet from "./Sheet";
+import RuleEditor from "./RuleEditor";
+import { ruleDraft, listRules, RuleDraft } from "../lib/api";
 
 const source = (value: string) =>
   ({
     override: "Transaction override",
-    rule: "Merchant rule",
+    rule: "Rule",
     plaid: "Bank category",
     none: "Uncategorized",
     account: "Account default",
@@ -30,13 +33,27 @@ export default function TransactionDetail({
   categories,
   onClose,
   onSaved,
+  onRuleSaved,
 }: {
   txn: Transaction;
   categories: Category[];
   onClose: () => void;
   onSaved: () => void;
+  onRuleSaved?: (batch: string) => void;
 }) {
   useBalanceVisibility();
+  const [rule, setRule] = useState<RuleDraft | null>(null);
+  const [rules, setRules] = useState<RuleDraft[]>([]);
+  useEffect(() => {
+    if (t.category_rule_id || t.business_rule_id || t.flow_rule_id || t.review_rule_id) {
+      void listRules().then(result => setRules(result.rules)).catch(() => {});
+    }
+  }, [t.category_rule_id, t.business_rule_id, t.flow_rule_id, t.review_rule_id]);
+  const titleFor = (id: number | null) => {
+    const found = rules.find(r => r.id === id);
+    return found ? ruleTitle(found) : 'Rule';
+  };
+  async function openRule(id?: number | null) { try { if (id) { const found = rules.find(r => r.id === id); if (found) setRule(found); } else setRule(await ruleDraft(t.transaction_id)); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } }
   const [category, setCategory] = useState(t.effective_category),
     [categoryMerchant, setCategoryMerchant] = useState(false);
   const [business, setBusiness] = useState(String(t.effective_business)),
@@ -60,6 +77,7 @@ export default function TransactionDetail({
       setBusy(false);
     }
   }
+  if (rule) return <RuleEditor initial={rule} lockedMerchant={!rule.id} onClose={() => setRule(null)} onChanged={batch => { setRule(null); onRuleSaved ? onRuleSaved(batch) : onSaved(); }} />;
   return (
     <Sheet
       title="Transaction details"
@@ -110,15 +128,17 @@ export default function TransactionDetail({
         <dt>Category</dt>
         <dd>
           {t.category_label}
+          {t.category_rule_id && <button className="block min-h-11 text-emerald-300" onClick={() => void openRule(t.category_rule_id)}>Set by rule: {titleFor(t.category_rule_id)}</button>}
           <span className="block text-xs text-slate-400">
-            {source(t.category_provenance)}
+            {t.category_rule_id ? "Rule" : source(t.category_provenance)}
           </span>
         </dd>
         <dt>Books</dt>
         <dd>
           {t.effective_business ? "Business" : "Personal"}
+          {t.business_rule_id && <button className="block min-h-11 text-emerald-300" onClick={() => void openRule(t.business_rule_id)}>Set by rule: {titleFor(t.business_rule_id)}</button>}
           <span className="block text-xs text-slate-400">
-            {source(t.business_provenance)} · account defaults to{" "}
+            {t.business_rule_id ? "Rule" : source(t.business_provenance)} · account defaults to{" "}
             {t.is_business ? "Business" : "Personal"}
           </span>
         </dd>
@@ -128,6 +148,7 @@ export default function TransactionDetail({
           Matched owner movement, excluded from income and spending.
         </p>
       )}
+      {t.review_rule && <p>{t.review_rule === "mark_reviewed" ? "Marked reviewed by rule" : "Flagged for review by rule"}: {titleFor(t.review_rule_id)}</p>}
       <button
         disabled={busy}
         onClick={() => save(() => patchReviewed(t.transaction_id, !t.reviewed_at))}
@@ -229,7 +250,8 @@ export default function TransactionDetail({
       </fieldset>
       <fieldset disabled={busy} className="mt-5 space-y-3 border-t border-slate-700 pt-4">
         <legend className="pr-2 font-medium">Counts as</legend>
-        <p className="text-sm text-slate-400">{t.flow_label} · {({auto: "Automatic", override: "Your choice", rule: "Merchant rule"})[t.flow_source]}</p>
+        {t.flow_rule_id && <button className="min-h-11 text-emerald-300" onClick={() => void openRule(t.flow_rule_id)}>Set by rule: {titleFor(t.flow_rule_id)}</button>}
+        <p className="text-sm text-slate-400">{t.flow_label} · {({auto: "Automatic", override: "Your choice", rule: t.flow_rule_id ? "Rule" : "Merchant rule"})[t.flow_source]}</p>
         <label className="block text-sm">Counts as
           <select aria-label="Counts as" value={flow} onChange={e => setFlow(e.target.value)} className={`${field} mt-1 min-h-11`}>
             <option value="">Automatic</option>
@@ -297,6 +319,7 @@ export default function TransactionDetail({
           </button>
         </div>
       </fieldset>
+      <button className="mt-5 min-h-11 rounded-lg bg-slate-800 px-4" onClick={() => void openRule()}>Make a rule</button>
       {busy && (
         <p role="status" className="mt-3 text-sm">
           Saving…

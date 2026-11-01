@@ -24,7 +24,7 @@ from .models import FlowPatch, FlowRulePut, ReviewedBatch
 from .merchants import display_name
 from .books import Books
 from . import chat, db, networth, proposals
-from .classification_writes import Writer, decode
+from .classification_writes import Writer, decode, next_rule_id
 from .categorize import PFC_PRIMARY, UNCATEGORIZED, effective_category, is_valid_category, normalize_merchant
 from .config import Settings, get_settings
 from .models import BusinessPatch, BusinessLabelPut, BudgetPut, CategoryPatch, ChatRequest, LinkExchangeRequest, LinkTokenRequest, OwnerPatch, PersonPut, ReviewedPatch, RecurringCancelPatch
@@ -1392,7 +1392,7 @@ async def create_rule(draft: RuleInput):
         conn.execute('BEGIN IMMEDIATE')
         value = validate_rule(conn, draft)
         now = db.utcnow()
-        value.update(id=conn.execute('SELECT COALESCE(MAX(id), 0)+1 FROM transaction_rules').fetchone()[0], created_at=now, updated_at=now)
+        value.update(id=next_rule_id(conn), created_at=now, updated_at=now)
         writer = Writer(conn, 'user', 'web'); writer.set('transaction_rule', value['id'], 'rule', value)
         conn.commit()
         return {**value, 'batch_id': writer.batch_id}
@@ -1427,4 +1427,4 @@ async def transaction_rule_draft(transaction_id: str):
         row = next ( (r for r in rows if r['transaction_id'] == transaction_id), None)
         if row is None: raise HTTPException(404, 'unknown transaction')
         amount = round(abs(row['amount']), 2)
-        return dict(name=f"{row['merchant']} ${amount:.2f}", merchant_normalized=normalize_merchant(row['merchant']), direction='out' if row['amount'] >= 0 else 'in', account_id=row['account_id'], amount_min=amount, amount_max=amount, category=row['category'], flow=row['flow'], is_business=row['effective_business'])
+        return dict(name=f"{row['merchant']} ${amount:.2f}", merchant_normalized=normalize_merchant(row['merchant']), direction='out' if row['amount'] >= 0 else 'in', account_id=row['account_id'], amount_min=amount, amount_max=amount, category=row['category'], flow=None, is_business=None)  # only prefill the action users usually change; others stay "Don't change"

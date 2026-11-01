@@ -2,7 +2,7 @@
 import json
 
 from . import db
-from .classification_writes import Writer
+from .classification_writes import Writer, next_rule_id
 
 
 def apply(conn, proposal_row):
@@ -22,7 +22,7 @@ def apply(conn, proposal_row):
     params = json.loads(p['params'])
     if p['kind'] == 'rule':
         now = db.utcnow()
-        params.update(id=conn.execute('SELECT COALESCE(MAX(id), 0)+1 FROM transaction_rules').fetchone()[0], created_at=now, updated_at=now)
+        params.update(id=next_rule_id(conn), created_at=now, updated_at=now)
         writer.set('transaction_rule', params['id'], 'rule', params)
     elif p['kind'] == 'fact':
         writer.set('household_fact', params['fact_id'], 'fact', {'person_id': params['person_id'], 'text': params['text']})

@@ -100,3 +100,9 @@ class Writer:
     def set_reviewed(self, key, value):
         old = self.current('transaction', key, 'reviewed_at')
         self.set('transaction', key, 'reviewed_at', (old or db.utcnow()) if value else None)
+
+
+def next_rule_id(conn):
+    """Never reuse a rule id, so undoing a deletion can't collide with a newer rule."""
+    return conn.execute("""SELECT MAX(COALESCE((SELECT MAX(id) FROM transaction_rules), 0),
+        COALESCE((SELECT MAX(CAST(entity_id AS INTEGER)) FROM change_log WHERE entity_type='transaction_rule'), 0)) + 1""").fetchone()[0]

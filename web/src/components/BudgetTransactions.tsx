@@ -1,3 +1,4 @@
+import { undoChange } from "../lib/api";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useBalanceVisibility } from "../lib/useBalanceVisibility";
@@ -40,6 +41,8 @@ export default function BudgetTransactions({
   const [start, end] = monthBounds(month);
   const [revision, setRevision] = useState(0);
   const [detail, setDetail] = useState<Transaction | null>(null);
+  const [ruleBatch, setRuleBatch] = useState("");
+  const [ruleError, setRuleError] = useState("");
   const report = useReport(
     `${budget.category}:${month}:${view}:${revision}`,
     () =>
@@ -64,6 +67,7 @@ export default function BudgetTransactions({
         txn={detail}
         categories={categories.data?.categories ?? []}
         onClose={() => setDetail(null)}
+        onRuleSaved={batch => { setRuleBatch(batch); setDetail(null); setRevision(n => n + 1); onChanged(); }}
         onSaved={() => {
           setDetail(null);
           setRevision((n) => n + 1);
@@ -102,6 +106,8 @@ export default function BudgetTransactions({
   return (
     <Sheet title={title} onClose={onClose}>
       <div>
+        {ruleBatch && <p role="status" className="text-sm">Rule saved. <button className="min-h-11 text-emerald-300" onClick={() => void undoChange(ruleBatch).then(() => { setRuleBatch(""); setRevision(n => n + 1); onChanged(); }).catch(e => setRuleError(String(e)))}>Undo</button></p>}
+        {ruleError && <p role="alert" className="text-red-300">{ruleError}</p>}
         <p className="text-3xl font-semibold tabular-nums">
           {fmtUsd(report.data ? report.data.summary.spent : budget.spent)}
         </p>
