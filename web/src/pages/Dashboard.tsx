@@ -233,14 +233,14 @@ function DashboardScope() {
       <div className={`pull-content ${pull.pulling ? "is-pulling" : ""} ${pull.settling ? "is-settling" : ""}`} style={{ "--pull-distance": `${pull.distance}px` } as CSSProperties}>
       {syncError && <ErrorNote message={syncError} />}
     <div className="dash-grid grid items-start gap-2 lg:grid-cols-2">
+      {card("hero", (d) => (
+        <><Hero data={d} />{result.sections.accounts ? <BalanceFreshness accounts={result.sections.accounts.accounts} /> : <p className="py-1 text-[11px] text-slate-400">Balance update time unavailable</p>}</>
+      ))}
       {health && health.txn_count > 0 && <section className="dash-card" aria-label="Data health"><h2 className="text-sm font-semibold">Data health</h2><p className="mt-2 text-3xl font-semibold">{health.score} <span className="text-sm text-slate-400">{health.score >= health.previous_month_score ? "↑" : "↓"} {Math.abs(health.score - health.previous_month_score)}</span></p><p className="my-2 text-sm text-slate-300">{Object.entries(health.issues).sort((a,b) => b[1].abs-a[1].abs).slice(0,1).map(([reason, issue]) => `${fmtUsd(issue.abs)} in ${reason.replaceAll("_", " ")} · `)}{health.reviewed.pct_by_amount}% reviewed</p><Link className="inline-flex min-h-11 items-center rounded-lg bg-emerald-700 px-4 text-sm" to={`/cleanup?month=${month}`}>Clean up {new Date(`${month}-01T12:00:00`).toLocaleDateString("en-US", {month:"long"})}</Link></section>}
       <section className="dash-card" aria-label="Safe to spend">
         <div className="flex min-h-11 items-center justify-between"><h2 className="text-sm font-semibold">Safe to spend</h2><span className="text-xs text-slate-400">{safe ? `Until ${new Date(`${safe.through}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}` : "Until payday"}</span></div>
         {safe ? <details><summary className="flex min-h-11 cursor-pointer list-none flex-col justify-center py-1"><p className={`text-3xl font-semibold tabular-nums ${safe.safe_to_spend < 0 ? "text-amber-300" : "text-emerald-300"}`}>{fmtUsd(safe.safe_to_spend)}</p><p className="mt-1 text-xs text-slate-400">{safe.days === 1 ? (safe.fallback ? "Month ends tomorrow" : "Payday is tomorrow") : `${fmtUsd(safe.per_day)}/day for ${safe.days} days`}{safe.fallback && safe.days !== 1 ? " · no payday detected" : ""}</p>{!safe.has_checking_account && <p className="mt-1 text-xs text-amber-200">No checking account in this scope; savings isn’t included.</p>}{safe.safe_to_spend < 0 && <p className="mt-1 text-xs text-amber-200">Bills and remaining budgets exceed spending cash.</p>}</summary><div className="mt-3 border-t border-slate-800 pt-2 text-xs text-slate-400">Cash {fmtUsd(safe.cash)} − bills {fmtUsd(safe.bills_total)} − budget left {fmtUsd(safe.budget_remaining)}{safe.upcoming_bills.map((b) => <p key={`${b.merchant_name}:${b.next_due_date}`} className="mt-1">{b.merchant_name} · {b.next_due_date} · {fmtUsd(b.amount)}</p>)}</div></details> : <p className="py-2 text-sm text-slate-400">Calculating your runway…</p>}
       </section>
-      {card("hero", (d) => (
-        <><Hero data={d} />{result.sections.accounts ? <BalanceFreshness accounts={result.sections.accounts.accounts} /> : <p className="py-1 text-[11px] text-slate-400">Balance update time unavailable</p>}</>
-      ))}
       {card(
         "month",
         (d) => (
