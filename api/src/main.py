@@ -1225,6 +1225,8 @@ async def undo_change(batch_id: str):
             if current != decode(row['new_value']):
                 conflicts.append(dict(entity_type=key[0], entity_id=key[1], field=key[2], current=current, expected=decode(row['new_value'])))
             simulated[key] = decode(row['old_value'])
+            if key[0] == 'household_fact' and simulated[key] is not None:
+                simulated[key] = {k: simulated[key][k] for k in ('person_id', 'text')}
         if conflicts:
             raise HTTPException(409, {'message': 'Changes conflict with current values', 'conflicts': conflicts})
         for row in rows:
@@ -1291,7 +1293,7 @@ async def get_data_health(month: str | None = None, person: int | None = None, b
     person = _person(settings, person) if books == 'personal' else None
     try:
         with db.connect(settings.db_path) as conn:
-            return health.data_health(conn, cfg, month or date.today().strftime('%Y-%m'), person, books)
+            return health.data_health(conn, cfg, month or db.local_today().strftime('%Y-%m'), person, books)
     except (ValueError, TypeError):
         raise HTTPException(422, 'month must be YYYY-MM')
 
@@ -1303,7 +1305,7 @@ async def get_cleanup_queue(month: str | None = None, person: int | None = None,
     person = _person(settings, person) if books == 'personal' else None
     try:
         with db.connect(settings.db_path) as conn:
-            return {'items': health.cleanup_queue(conn, cfg, month or date.today().strftime('%Y-%m'), person, books, limit)}
+            return {'items': health.cleanup_queue(conn, cfg, month or db.local_today().strftime('%Y-%m'), person, books, limit)}
     except (ValueError, TypeError):
         raise HTTPException(422, 'month must be YYYY-MM')
 

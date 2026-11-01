@@ -52,7 +52,7 @@ async def test_goals_crud_scope_contributions_agent(client, seeded, monkeypatch)
     assert len((await client.get('/goals?person=1')).json()['goals'])==1
     assert len((await client.get('/goals?person=2')).json()['goals'])==1
     assert len((await client.get('/goals?books=business&person=1')).json()['goals'])==1
-    assert (await client.post(f'/goals/{ids[0]}/contributions',json={'amount':300,'date':date.today().isoformat(),'note':'Saved'})).status_code==201
+    assert (await client.post(f'/goals/{ids[0]}/contributions',json={'amount':300,'date':db.local_today().isoformat(),'note':'Saved'})).status_code==201
     g=(await client.get('/goals?person=1')).json()['goals'][0]
     assert (g['progress'],g['remaining'],g['pct'])==(300,900,25)
     assert tools.goals_status(person='User 1')['goals'][0]==g
@@ -94,7 +94,7 @@ def test_goals_schedule_math(tmp_db,progress,deadline,status,monthly):
 async def test_goal_contribution_dates_and_cascade(client,seeded):
     gid=(await client.post('/goals',json=draft())).json()['id']
     assert (await client.post(f'/goals/{gid}/contributions',json={'amount':0})).status_code==422
-    assert (await client.post(f'/goals/{gid}/contributions',json={'amount':10,'date':(date.today()+timedelta(days=1)).isoformat()})).status_code==422
+    assert (await client.post(f'/goals/{gid}/contributions',json={'amount':10,'date':(db.local_today()+timedelta(days=1)).isoformat()})).status_code==422
     await client.post(f'/goals/{gid}/contributions',json={'amount':10})
     await client.delete(f'/goals/{gid}')
     with db.connect(seeded) as c:
@@ -219,7 +219,7 @@ def test_default_publisher_never_sends_in_tests():
 
 
 def test_networth_coverage_change_is_not_growth(seeded):
-    today=date.today();yesterday=today-timedelta(days=1)
+    today=db.local_today();yesterday=today-timedelta(days=1)
     db.upsert_snapshot(seeded,account_id='personal',snapshot_date=yesterday.isoformat(),current_balance=90,available_balance=None,credit_limit=None)
     db.upsert_snapshot(seeded,account_id='personal',snapshot_date=today.isoformat(),current_balance=100,available_balance=None,credit_limit=None)
     db.upsert_snapshot(seeded,account_id='partner',snapshot_date=today.isoformat(),current_balance=200,available_balance=None,credit_limit=None)
@@ -249,7 +249,7 @@ def test_historical_recurring_price_rise_survives_later_charges(seeded):
 
 
 def test_networth_missing_point_excludes_account_throughout(seeded):
-    today=date.today()
+    today=db.local_today()
     for offset in (3,2,1):
         db.upsert_snapshot(seeded,account_id='personal',snapshot_date=(today-timedelta(days=offset)).isoformat(),current_balance=100,available_balance=None,credit_limit=None)
         if offset!=2:db.upsert_snapshot(seeded,account_id='partner',snapshot_date=(today-timedelta(days=offset)).isoformat(),current_balance=1000,available_balance=None,credit_limit=None)

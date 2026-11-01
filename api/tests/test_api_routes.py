@@ -117,7 +117,7 @@ async def test_unbudgeted_spend(client, tmp_db):
 async def test_networth_series_with_snapshots(client, tmp_db):
     _seed_data(tmp_db)
     # relative date: a fixed one ages out of the 30-day window
-    snap_day = (date.today() - timedelta(days=5)).isoformat()
+    snap_day = (db.local_today() - timedelta(days=5)).isoformat()
     db.upsert_snapshot(tmp_db, account_id="acct-1", snapshot_date=snap_day,
                        current_balance=450.0, available_balance=450.0, credit_limit=None)
     r = await client.get("/networth", params={"days": 30})

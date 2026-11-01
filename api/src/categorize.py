@@ -16,6 +16,7 @@ PFC_PRIMARY: dict[str, str] = {
     "MEDICAL": "Medical",
     "PERSONAL_CARE": "Personal Care",
     "GENERAL_SERVICES": "General Services",
+    "OTHER": "Other",
     "GOVERNMENT_AND_NON_PROFIT": "Government & Non-Profit",
     "TRANSPORTATION": "Transportation",
     "TRAVEL": "Travel",

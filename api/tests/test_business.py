@@ -116,7 +116,7 @@ async def test_personal_exclusion_and_shared_business(client,seeded):
 
 async def test_category_spending_excludes_business(client,seeded):
     with db.connect(seeded) as c:
-        c.execute('UPDATE transactions SET date=?',(date.today().isoformat(),)); c.commit()
+        c.execute('UPDATE transactions SET date=?',(db.local_today().isoformat(),)); c.commit()
     cats={r['code']:r['month_spend'] for r in (await client.get('/categories')).json()['categories']}
     assert cats['FOOD_AND_DRINK']==100 and cats['GENERAL_SERVICES']==0
     cats={r['code']:r['month_spend'] for r in (await client.get('/categories?books=business')).json()['categories']}
@@ -278,3 +278,28 @@ async def test_staging_unmatched_payment_and_refund_in_reports(client, seeded, b
         budgets = (await client.get('/budgets?month=2026-10' + person)).json()
         total = sum(row['spent'] for row in budgets['budgets']) + budgets['unbudgeted_spend']
         assert round(total, 2) == (0 if business_card else -25.99)
+
+async def test_local_month_defaults(client, monkeypatch):
+    from datetime import datetime, timezone
+    from finance_mcp import health
+    moment = datetime(2026, 11, 1, 0, 30, tzinfo=timezone.utc)
+    local = db.local_today(moment)
+    assert local.isoformat() == '2026-10-31'
+    monkeypatch.setattr(db, 'local_today', lambda: local)
+    seen = []
+    monkeypatch.setattr(health, 'data_health', lambda conn, cfg, month, *args: seen.append(month) or {})
+    monkeypatch.setattr(health, 'cleanup_queue', lambda conn, cfg, month, *args: seen.append(month) or [])
+    assert (await client.get('/data-health')).status_code == 200
+    assert (await client.get('/cleanup-queue')).status_code == 200
+    assert seen == ['2026-10', '2026-10']
+
+async def test_other_refund_in_category_totals(client, seeded, monkeypatch):
+    from datetime import date
+    monkeypatch.setattr(db, 'local_today', lambda: date(2026, 6, 30))
+    with db.connect(seeded) as c:
+        c.execute("INSERT INTO transactions (transaction_id, account_id, amount, name, date, pfc_primary, updated_at) VALUES ('reward', 'personal', -5, 'Reward', '2026-06-10', 'OTHER', 'x')")
+        c.commit()
+    cats = (await client.get('/categories?person=1')).json()['categories']
+    flow = (await client.get('/flow?start=2026-06-01&end=2026-06-30&person=1')).json()
+    assert next(x for x in cats if x['code'] == 'OTHER')['month_spend'] == -5
+    assert sum(x['month_spend'] for x in cats) == flow['totals']['spending']

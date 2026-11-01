@@ -121,7 +121,7 @@ def _snapshot(path, account, day, amount):
 
 async def test_networth_windows_coverage_scoping_and_zero_live_balance(client, tmp_db):
     _seed_account(tmp_db)
-    today = date.today()
+    today = db.local_today()
     for days in [10, 60, 200, 500, -1]:
         _snapshot(tmp_db, 'acct-1', today - timedelta(days=days), 100 + days)
     for window, included in [(30, [10]), (90, [10, 60]), (365, [10, 60, 200])]:
@@ -145,7 +145,7 @@ async def test_networth_windows_coverage_scoping_and_zero_live_balance(client, t
 
 def test_networth_range_boundary_and_business_coverage(tmp_db):
     _seed_account(tmp_db)
-    today = date.today()
+    today = db.local_today()
     _snapshot(tmp_db, 'acct-1', today-timedelta(days=30), 50)
     _snapshot(tmp_db, 'acct-1', today-timedelta(days=31), 45)
     with db.connect(tmp_db) as c:

@@ -50,10 +50,11 @@ class Writer:
             return
         if entity == 'household_fact':
             if value is None:
+                old = dict(self.conn.execute('SELECT person_id, text, created_at, updated_at FROM household_facts WHERE fact_id=?', (key,)).fetchone())
                 self.conn.execute('DELETE FROM household_facts WHERE fact_id=?', (key,))
             else:
                 now = db.utcnow()
-                self.conn.execute('INSERT INTO household_facts (fact_id, person_id, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(fact_id) DO UPDATE SET person_id=excluded.person_id, text=excluded.text, updated_at=excluded.updated_at', (key, value['person_id'], value['text'], now, now))
+                self.conn.execute('INSERT INTO household_facts (fact_id, person_id, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(fact_id) DO UPDATE SET person_id=excluded.person_id, text=excluded.text, updated_at=excluded.updated_at', (key, value['person_id'], value['text'], value.get('created_at', now), value.get('updated_at', now)))
         elif entity.startswith('merchant_'):
             if value is None:
                 self.conn.execute(f'DELETE FROM {table} WHERE {pk}=?', (key,))
@@ -63,7 +64,7 @@ class Writer:
             self.conn.execute(f'UPDATE {table} SET {field}=?, updated_at=? WHERE {pk}=?', (value, db.utcnow(), key))
         else:
             self.conn.execute(f'UPDATE {table} SET {field}=? WHERE {pk}=?', (value, key))
-        self.conn.execute('INSERT INTO change_log (batch_id,created_at,actor,source,entity_type,entity_id,field,old_value,new_value) VALUES (?,?,?,?,?,?,?,?,?)', (self.batch_id,self.created_at,self.actor,self.source,entity,str(key),field,encode(old),encode(value)))
+        self.conn.execute('INSERT INTO change_log (batch_id,created_at,actor,source,entity_type,entity_id,field,old_value,new_value) VALUES (?,?,?,?,?,?,?,?,?)', (self.batch_id,self.created_at,self.actor,self.source,entity,str(key),field,encode(old),encode({k: value[k] for k in ('person_id', 'text')} if entity == 'household_fact' and value is not None else value)))
 
     def set_txn_category(self, txn_id, category, apply_to_merchant=False):
         self.set('transaction', txn_id, 'category_override', category)

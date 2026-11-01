@@ -295,7 +295,7 @@ def budget_status(month: str | None = None, person: str | None = None, books: Li
     with Ctx(person, books) as x:
         conn, fresh = x.conn, x.fresh
         _, cov_end = data.coverage(conn, fresh, x.pid, x.books)
-        month = month or (cov_end.isoformat()[:7] if cov_end else date.today().isoformat()[:7])
+        month = month or (cov_end.isoformat()[:7] if cov_end else data.local_today(_now()).isoformat()[:7])
         first, last = data._month_bounds(month)
         if x.pid is None:
             budgets = conn.execute("SELECT category, SUM(monthly_limit) monthly_limit FROM budgets "
