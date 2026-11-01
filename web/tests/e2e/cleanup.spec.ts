@@ -10,7 +10,7 @@ test('cleanup reviews and skips transactions', async ({page,request,axe}, info) 
     await page.screenshot({path:`/tmp/fq-phase4b/cleanup-${info.project.name}.png`});
     await axe.check(page);
     await page.getByRole('button',{name:'Skip'}).click();
-    await expect(page.getByText(`2 of ${queue.length}`)).toBeVisible();
+    await expect(page.getByText(`1 of ${queue.length} reviewed`)).toBeVisible();
     await page.getByRole('button',{name:'Looks right'}).click();
     await expect.poll(async () => (await (await request.get(`${api}/transactions?start=${queue[1].date}&end=${queue[1].date}&person=${person}`)).json()).transactions.find((t:any)=>t.transaction_id===queue[1].transaction_id)?.reviewed_at).toBeTruthy();
   } finally { await request.patch(`${api}/transactions/${queue[1].transaction_id}/reviewed`,{data:{reviewed:false}}); }
@@ -76,6 +76,11 @@ test('suggests and creates a flow rule', async ({page,request,axe}, info) => {
     const suggestion=suggestions.find((s:any)=>s.kind==='flow_rule' && s.merchant===(group[0].merchant_name || group[0].name) && s.value==='internal');
     expect(suggestion).toBeTruthy(); key=suggestion.key;
     const { month } = await cleanupMonth(request, person, 5);
+    await page.route('**/cleanup-queue?*', async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({response, json:{...body, items:body.items.slice(0,5)}});
+    });
     await page.goto(`/cleanup?month=${month}`);
     for(let i=0;i<5;i++) await page.getByRole('button',{name:'Skip'}).click();
     await expect(page.getByRole('heading',{name:'Make it a rule?'})).toBeVisible();
@@ -176,4 +181,39 @@ test('cleanup reason filters show current queue counts', async ({page, request})
   await expect(page.getByRole('button',{name:`Large · ${large}`})).toBeVisible();
   await expect(page.getByRole('button',{name:`Routine · ${items.length-decision-large}`})).toBeVisible();
   await expect(page.getByRole('button',{name:`All · ${items.length}`})).toBeVisible();
+});
+
+test('desktop queue selects a card and Enter reviews it', async ({page, request}, info) => {
+  test.skip(info.project.name === 'mobile', 'Desktop-only layout');
+  const api = process.env.TB_API_URL!;
+  const person = (await (await request.get(`${api}/people`)).json()).people[0].id;
+  const { month, items } = await cleanupMonth(request, person, 2);
+  const target = items[0];
+  try {
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.goto(`/cleanup?month=${month}`);
+    const queue = page.getByRole('complementary', { name: 'Cleanup queue' });
+    await expect(queue).toBeVisible();
+    const cardTitle = page.locator('h2.line-clamp-1');
+    const firstTitle = await cardTitle.textContent();
+    const rows = queue.getByRole('button');
+    await rows.last().click();
+    await expect(cardTitle).not.toHaveText(firstTitle || '');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('1 of', { exact: false })).toBeVisible();
+  } finally {
+    await request.patch(`${api}/transactions/${target.transaction_id}/reviewed`, { data: { reviewed: false } });
+  }
+});
+
+test('mobile cleanup actions stay above the mobile navigation', async ({page, request}) => {
+  const api = process.env.TB_API_URL!;
+  const person = (await (await request.get(`${api}/people`)).json()).people[0].id;
+  const { month } = await cleanupMonth(request, person);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/cleanup?month=${month}`);
+  const action = page.getByRole('button', { name: 'Looks right' }).last();
+  await expect(action).toBeVisible();
+  const box = await action.boundingBox();
+  expect(box?.y).toBeLessThanOrEqual(844 - 64);
 });

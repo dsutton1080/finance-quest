@@ -1309,7 +1309,8 @@ async def get_cleanup_queue(month: str | None = None, person: int | None = None,
     person = _person(settings, person) if books == 'personal' else None
     try:
         with db.connect(settings.db_path) as conn:
-            return {'items': health.cleanup_queue(conn, cfg, month or db.local_today().strftime('%Y-%m'), person, books, limit)}
+            items = health.cleanup_queue(conn, cfg, month or db.local_today().strftime('%Y-%m'), person, books, limit)
+            return {'items': [{**item, 'display_name': display_name(item['merchant'])} for item in items]}
     except (ValueError, TypeError):
         raise HTTPException(422, 'month must be YYYY-MM')
 

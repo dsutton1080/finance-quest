@@ -8,6 +8,7 @@ import httpx
 import pytest
 from src import db
 from src.books import effective_business
+from src.merchants import display_name
 
 
 @pytest.fixture
@@ -303,3 +304,12 @@ async def test_other_refund_in_category_totals(client, seeded, monkeypatch):
     flow = (await client.get('/flow?start=2026-06-01&end=2026-06-30&person=1')).json()
     assert next(x for x in cats if x['code'] == 'OTHER')['month_spend'] == -5
     assert sum(x['month_spend'] for x in cats) == flow['totals']['spending']
+
+async def test_cleanup_queue_items_have_display_names(client, monkeypatch):
+    from finance_mcp import health
+    raw = 'Zelle Hard Post - Zelle Db Pat Lee Zelle Db Pat Lee Zelle Debit'
+    monkeypatch.setattr(health, 'cleanup_queue', lambda *args: [{'merchant': raw, 'amount': 150}])
+    items = (await client.get('/cleanup-queue?month=2026-10')).json()['items']
+    assert items[0]['merchant'] == raw
+    assert items[0]['display_name'] == display_name(raw)
+    assert 'Hard Post' not in items[0]['display_name']

@@ -463,7 +463,7 @@ export const putFlowRule = (key: string, flow: string) => req(`/flow-rules/${enc
 export const deleteFlowRule = (key: string) => req(`/flow-rules/${encodeURIComponent(key)}`, { method: "DELETE" });
 
 export type Health = {txn_count:number; score:number; previous_month_score:number; reviewed:{pct_by_amount:number}; issues:Record<string,{count:number;abs:number}>};
-export type CleanupItem = {transaction_id:string; date:string; merchant:string; merchant_key:string; amount:number; reason:string; category:{code:string;label:string}; flow_label:string; effective_business:boolean};
+export type CleanupItem = {transaction_id:string; date:string; merchant:string; display_name?:string; merchant_key:string; amount:number; reason:string; category:{code:string;label:string}; flow_label:string; effective_business:boolean};
 export type RuleSuggestion = {kind:'merchant_rule'|'flow_rule'|'business_rule'; merchant:string; key:string; value:string|boolean; label:string; other_txns_affected:{count:number;abs:number}};
 export const getHealth = (month:string, person:PersonScope) => req<Health>(scoped(`/data-health?month=${month}`, person));
 export const getCleanup = (month:string, person:PersonScope) => req<{items:CleanupItem[]}>(scoped(`/cleanup-queue?month=${month}&limit=200`, person));
