@@ -1332,3 +1332,131 @@ async def reviewed_batch(body: ReviewedBatch):
         for txn in ids: writer.set_reviewed(txn, body.reviewed)
         conn.commit()
         return {'transaction_ids': ids, 'reviewed': body.reviewed, 'batch_id': writer.batch_id}
+
+class RuleInput(BaseModel):
+    name: str | None = None
+    merchant_normalized: str
+    amount_min: float | None = None
+    amount_max: float | None = None
+    direction: str | None = None
+    account_id: str | None = None
+    category: str | None = None
+    is_business: bool | None = None
+    flow: str | None = None
+    review: str | None = None
+    priority: int = 0
+    id: int | None = None
+
+
+def validate_rule(conn, draft):
+    import math
+    v = draft.model_dump(exclude={'id'})
+    v['merchant_normalized'] = normalize_merchant(v['merchant_normalized'])
+    if not v['merchant_normalized']:
+        raise HTTPException(422, 'merchant_normalized is required')
+    if v['category'] is not None and not is_valid_category(v['category']):
+        raise HTTPException(422, 'Invalid category')
+    if v['direction'] not in (None, 'out', 'in'):
+        raise HTTPException(422, 'Invalid direction')
+    if v['flow'] is not None and (v['flow'] not in OVERRIDABLE_FLOWS or (v['direction'] and not compatible(v['flow'], 1 if v['direction'] == 'out' else -1))):
+        raise HTTPException(422, 'Invalid or incompatible flow')
+    for field in ('amount_min', 'amount_max'):
+        if v[field] is not None and (not math.isfinite(v[field]) or v[field] < 0):
+            raise HTTPException(422, f'{field} must be nonnegative')
+    if v['amount_min'] is not None and v['amount_max'] is not None and v['amount_min'] > v['amount_max']:
+        raise HTTPException(422, 'amount_min must not exceed amount_max')
+    if v['review'] not in (None, 'mark_reviewed', 'needs_review'):
+        raise HTTPException(422, 'Invalid review action')
+    if all(v[k] is None for k in ('category', 'is_business', 'flow', 'review')):
+        raise HTTPException(422, 'At least one action is required')
+    if v['account_id'] is not None and not conn.execute('SELECT 1 FROM accounts WHERE account_id=?', (v['account_id'],)).fetchone():
+        raise HTTPException(422, 'Unknown account_id')
+    if v['is_business'] is not None:
+        v['is_business'] = int(v['is_business'])
+    return v
+
+
+def _rule_rows(conn, conditional=None, include_pending=False):
+    data, cfg = _finance_data()
+    rows = data._load_txns(conn, conditional_rules=conditional, include_hidden=True, include_pending=include_pending)
+    data.classify(rows, cfg)
+    return rows
+
+
+@app.get('/rules')
+async def list_rules():
+    from finance_mcp import rules as rulelib
+    with db.connect(get_settings().db_path) as conn:
+        rules = rulelib.load_rules(conn)
+        rows = [dict(r) for r in conn.execute('SELECT * FROM transactions WHERE pending=0')]
+        for rule in rules:
+            matched = [r for r in rows if rulelib.matches(rule, r)]
+            rule.update(match_count=len(matched), last_matched_date=max((r['date'] for r in matched), default=None))
+        return {'rules': rules}
+
+
+@app.post('/rules/preview')
+async def preview_rule(draft: RuleInput):
+    from finance_mcp import rules as rulelib
+    with db.connect(get_settings().db_path) as conn:
+        value = validate_rule(conn, draft)
+        rules = rulelib.load_rules(conn)
+        previous = next((r for r in rules if r['id'] == draft.id), None) if draft.id is not None else None
+        if draft.id is not None and previous is None:
+            raise HTTPException(404, 'unknown rule')
+        now = db.utcnow()
+        value.update(id=draft.id if draft.id is not None else max((r['id'] for r in rules), default=0) + 1, created_at=previous['created_at'] if previous else now, updated_at=now)
+        before = _rule_rows(conn, rules)
+        after = _rule_rows(conn, [r for r in rules if r['id'] != value['id']] + [value])
+        pairs = [(a, b) for a, b in zip(before, after) if rulelib.matches(value, a)]
+        keys = {'category': 'category', 'business': 'effective_business', 'flow': 'flow', 'review': 'effectively_reviewed'}
+        changes = {k: sum(a.get(f) != b.get(f) for a, b in pairs) for k, f in keys.items()}
+        overridden = sum(any(value[action] is not None and a.get(override) is not None for action, override in [('category','category_override'), ('is_business','business_override'), ('flow','flow_override')]) or (value['review'] is not None and a.get('reviewed_at') is not None and (value['review'] == 'mark_reviewed' or a['reviewed_at'] >= value['updated_at'])) for a, _ in pairs)
+        def values(row):
+            return {k: row.get(k) for k in ('category', 'effective_business', 'flow', 'effectively_reviewed')}
+        sample = [dict(transaction_id=a['transaction_id'], date=a['date'], merchant=a['merchant'], amount=a['amount'], before=values(a), after=values(b)) for a, b in sorted(pairs, key=lambda p: (p[0]['date'], p[0]['transaction_id']), reverse=True)[:10]]
+        return dict(match_count=len(pairs), total_abs=round(sum(abs(a['amount']) for a, _ in pairs), 2), changes=changes, overridden_count=overridden, sample=sample)
+
+
+@app.post('/rules')
+async def create_rule(draft: RuleInput):
+    with db.connect(get_settings().db_path) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        value = validate_rule(conn, draft)
+        now = db.utcnow()
+        value.update(id=conn.execute('SELECT COALESCE(MAX(id), 0)+1 FROM transaction_rules').fetchone()[0], created_at=now, updated_at=now)
+        writer = Writer(conn, 'user', 'web'); writer.set('transaction_rule', value['id'], 'rule', value)
+        conn.commit()
+        return {**value, 'batch_id': writer.batch_id}
+
+
+@app.put('/rules/{rule_id}')
+async def update_rule(rule_id: int, draft: RuleInput):
+    with db.connect(get_settings().db_path) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        writer = Writer(conn, 'user', 'web'); old = writer.current('transaction_rule', rule_id, 'rule')
+        if old is None: raise HTTPException(404, 'unknown rule')
+        value = validate_rule(conn, draft)
+        value.update(id=rule_id, created_at=old['created_at'], updated_at=db.utcnow())
+        writer.set('transaction_rule', rule_id, 'rule', value); conn.commit()
+        return {**value, 'batch_id': writer.batch_id}
+
+
+@app.delete('/rules/{rule_id}')
+async def delete_rule(rule_id: int):
+    with db.connect(get_settings().db_path) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        writer = Writer(conn, 'user', 'web')
+        if writer.current('transaction_rule', rule_id, 'rule') is None: raise HTTPException(404, 'unknown rule')
+        writer.set('transaction_rule', rule_id, 'rule', None); conn.commit()
+        return {'batch_id': writer.batch_id}
+
+
+@app.post('/transactions/{transaction_id}/rule-draft')
+async def transaction_rule_draft(transaction_id: str):
+    with db.connect(get_settings().db_path) as conn:
+        rows = _rule_rows(conn, include_pending=True)
+        row = next ( (r for r in rows if r['transaction_id'] == transaction_id), None)
+        if row is None: raise HTTPException(404, 'unknown transaction')
+        amount = round(abs(row['amount']), 2)
+        return dict(name=f"{row['merchant']} ${amount:.2f}", merchant_normalized=normalize_merchant(row['merchant']), direction='out' if row['amount'] >= 0 else 'in', account_id=row['account_id'], amount_min=amount, amount_max=amount, category=row['category'], flow=row['flow'], is_business=row['effective_business'])

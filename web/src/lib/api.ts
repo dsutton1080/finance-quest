@@ -468,3 +468,14 @@ export type RuleSuggestion = {kind:'merchant_rule'|'flow_rule'|'business_rule'; 
 export const getHealth = (month:string, person:PersonScope) => req<Health>(scoped(`/data-health?month=${month}`, person));
 export const getCleanup = (month:string, person:PersonScope) => req<{items:CleanupItem[]}>(scoped(`/cleanup-queue?month=${month}&limit=200`, person));
 export const getSuggestions = (person:PersonScope) => req<{suggestions:RuleSuggestion[]}>(scoped('/rule-suggestions', person));
+
+export type RuleDraft = { id?: number; name?: string | null; merchant_normalized: string; amount_min?: number | null; amount_max?: number | null; direction?: 'out' | 'in' | null; account_id?: string | null; category?: string | null; is_business?: boolean | number | null; flow?: string | null; review?: 'mark_reviewed' | 'needs_review' | null; priority?: number };
+export type Rule = RuleDraft & { id: number; created_at: string; updated_at: string };
+export type RulePreviewValues = { category: string; effective_business: boolean; flow: string; effectively_reviewed: boolean };
+export type RulePreview = { match_count: number; total_abs: number; changes: { category: number; business: number; flow: number; review: number }; overridden_count: number; sample: { transaction_id: string; date: string; merchant: string; amount: number; before: RulePreviewValues; after: RulePreviewValues }[] };
+export const listRules = () => req<{ rules: (Rule & { match_count: number; last_matched_date: string | null })[] }>('/rules');
+export const createRule = (rule: RuleDraft) => req<Rule & { batch_id: string }>('/rules', { method: 'POST', body: JSON.stringify(rule) });
+export const updateRule = (id: number, rule: RuleDraft) => req<Rule & { batch_id: string }>(`/rules/${id}`, { method: 'PUT', body: JSON.stringify(rule) });
+export const deleteRule = (id: number) => req<{ batch_id: string }>(`/rules/${id}`, { method: 'DELETE' });
+export const previewRule = (rule: RuleDraft) => req<RulePreview>('/rules/preview', { method: 'POST', body: JSON.stringify(rule) });
+export const ruleDraft = (id: string) => req<RuleDraft>(`/transactions/${encodeURIComponent(id)}/rule-draft`, { method: 'POST' });

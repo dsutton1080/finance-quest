@@ -304,8 +304,10 @@ def balance_summary(accts: list[dict[str, Any]]) -> dict[str, Any]:
 # ---------- transaction classification ----------
 
 def _load_txns(conn, start: str | None = None, end: str | None = None,
-               person_id: int | None = None) -> list[dict[str, Any]]:
-    clauses, params = ["t.pending = 0"], []
+               person_id: int | None = None, conditional_rules=None, include_hidden=False, include_pending=False) -> list[dict[str, Any]]:
+    clauses, params = ([] if include_pending else ["t.pending = 0"]), []
+    if not include_hidden:
+        clauses.append("a.hidden = 0")
     if person_id is not None:
         clauses.append("a.person_id = ?"); params.append(person_id)
     if start:
@@ -317,7 +319,7 @@ def _load_txns(conn, start: str | None = None, end: str | None = None,
                    a.is_business, a.person_id, p.name AS owner
             FROM transactions t JOIN accounts a ON a.account_id = t.account_id
             LEFT JOIN people p ON p.id = a.person_id
-            WHERE {' AND '.join(clauses)} AND a.hidden = 0
+            WHERE {' AND '.join(clauses) if clauses else '1=1'}
             ORDER BY t.date, t.transaction_id""",
         params,
     ).fetchall()
@@ -326,7 +328,7 @@ def _load_txns(conn, start: str | None = None, end: str | None = None,
     merchant_rules = book_rules.rules(conn)
     flow_rules = {r[0]: r[1] for r in conn.execute("SELECT merchant_normalized, flow FROM flow_rules")}
     from . import rules as transaction_rules
-    conditional = transaction_rules.load_rules(conn)
+    conditional = transaction_rules.load_rules(conn) if conditional_rules is None else conditional_rules
     out = []
     for r in rows:
         d = transaction_rules.apply(dict(r), conditional, rules, merchant_rules, flow_rules)

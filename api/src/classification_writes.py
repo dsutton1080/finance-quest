@@ -7,6 +7,7 @@ from . import db
 from .categorize import normalize_merchant
 
 FIELDS = {
+    ('transaction_rule', 'rule'): ('transaction_rules', 'id'),
     ('household_fact', 'fact'): ('household_facts', 'fact_id'),
     ('transaction', 'flow_override'): ('transactions', 'transaction_id'),
     ('merchant_flow_rule', 'flow'): ('flow_rules', 'merchant_normalized'),
@@ -35,6 +36,9 @@ class Writer:
 
     def current(self, entity, key, field):
         table, pk = FIELDS[entity, field]
+        if entity == 'transaction_rule':
+            row = self.conn.execute('SELECT * FROM transaction_rules WHERE id=?', (key,)).fetchone()
+            return dict(row) if row else None
         if entity == 'household_fact':
             row = self.conn.execute('SELECT person_id, text FROM household_facts WHERE fact_id=?', (key,)).fetchone()
             return dict(row) if row else None
@@ -48,7 +52,14 @@ class Writer:
         old = self.current(entity, key, field)
         if old == value:
             return
-        if entity == 'household_fact':
+        if entity == 'transaction_rule':
+            if value is None:
+                self.conn.execute('DELETE FROM transaction_rules WHERE id=?', (key,))
+            else:
+                columns = list(value)
+                updates = ', '.join(f'{c}=excluded.{c}' for c in columns if c != 'id')
+                self.conn.execute(f"INSERT INTO transaction_rules ({','.join(columns)}) VALUES ({','.join('?' for _ in columns)}) ON CONFLICT(id) DO UPDATE SET {updates}", tuple(value[c] for c in columns))
+        elif entity == 'household_fact':
             if value is None:
                 old = dict(self.conn.execute('SELECT person_id, text, created_at, updated_at FROM household_facts WHERE fact_id=?', (key,)).fetchone())
                 self.conn.execute('DELETE FROM household_facts WHERE fact_id=?', (key,))
