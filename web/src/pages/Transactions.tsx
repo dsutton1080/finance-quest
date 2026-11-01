@@ -386,7 +386,7 @@ export default function Transactions() {
     }
   });
   return (
-    <div className="txn-page sm:space-y-4">
+    <div className="txn-page">
       <PullToRefreshIndicator {...pull} />
       <div className={`pull-content ${pull.pulling ? "is-pulling" : ""} ${pull.settling ? "is-settling" : ""}`} style={{ "--pull-distance": `${pull.distance}px` } as CSSProperties}>
       <section
@@ -561,7 +561,7 @@ export default function Transactions() {
       </section>
       <section
         aria-label="Transactions"
-        className="txn-list rounded-xl border border-slate-800 bg-slate-900 p-4"
+        className="txn-list rounded-xl border border-slate-800 bg-slate-900 p-4 md:mt-4"
       >
         {!current ? (
           <Spinner />
