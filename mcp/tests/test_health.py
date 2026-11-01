@@ -51,3 +51,12 @@ def test_conditional_review_health(tools):
         c.execute("UPDATE transactions SET reviewed_at='2026-01-03'")
         c.commit()
     assert not tools.cleanup_queue('2026-09')['items']
+
+
+def test_conditional_suggestion(tools):
+    with db.connect(str(tools.CFG.db_path)) as c:
+        c.execute('DELETE FROM transactions')
+        for i in range(4):
+            c.execute("INSERT INTO transactions (transaction_id,account_id,amount,date,name,merchant_name,pfc_primary,updated_at) VALUES (?,?,?,?,?,?,?,?)", (str(i), 'a-d', 150 if i < 3 else 20, '2026-09-01', 'Zelle', 'Zelle', 'RENT_AND_UTILITIES' if i < 3 else 'FOOD_AND_DRINK', 'x'))
+        c.commit()
+    assert any(s['amount'] == 150 and s['count'] == 3 and s['direction'] == 'out' for s in tools.suggest_rules()['conditional_suggestions'])

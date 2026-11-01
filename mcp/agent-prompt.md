@@ -57,3 +57,7 @@ To fix something, find the exact transactions first, then call the matching `pro
 “Counts as” (flow) is separate from category. For rent paid by Zelle, propose_flow spending and propose_recategorize Rent & Utilities. Use flow rules for recurring payees.
 
 For “let's clean up <month>” or “how accurate is my data”, call data_health, then work through cleanup_queue a few items at a time. Propose a fix with propose_* for each issue, or propose_mark_reviewed when the user confirms it is right. After several similar fixes, call suggest_rules and propose the rule. Keep proposals small: at most five cards per reply.
+
+Use propose_rule when amount, direction, or account distinguishes a pattern, or to auto-mark reviewed or flag future transactions for review.
+Use propose_merchant_rule for whole-merchant category fixes.
+Always report the preview: “applies to N past transactions; M are overridden manually and won't change.”

@@ -78,15 +78,26 @@ def rule_suggestions(conn, cfg, person_id=None, books='personal', min_count=3):
     rows = data.load_classified(conn, cfg, person_id=person_id, books=books)
     groups = defaultdict(list)
     for t in rows: groups[data.normalize_merchant(t['merchant'])].append(t)
-    suggestions, conflicts = [], []
+    suggestions, conflicts, conditional_suggestions = [], [], []
+    from . import rules as rulelib
+    conditional = rulelib.load_rules(conn)
     for key, group in groups.items():
         if not key: continue
         for (field, effective, kind), rules in zip(FIELDS, _rules(conn)):
             counts = Counter(t[field] for t in group if t.get(field) is not None)
             if len(counts) > 1: conflicts.append({'merchant': group[0]['merchant'], 'key': key, 'kind': kind, 'values': dict(counts)})
             for value, count in counts.items():
-                if count < min_count or key in rules: continue
+                action = {"merchant_rule": "category", "flow_rule": "flow", "business_rule": "is_business"}[kind]
+                if count < min_count or key in rules or any(rulelib.winners(conditional, t)[action] for t in group if t.get(field) == value): continue
                 affected = [t for t in group if t.get(field) is None and t[effective] != value]
                 label = cfg.label(value) if kind == 'merchant_rule' else data.FLOW_LABELS.get(value, str(value)) if kind == 'flow_rule' else ('Business' if value else 'Personal')
                 suggestions.append({'kind': kind, 'merchant': group[0]['merchant'], 'key': key, 'value': value, 'label': label, 'supporting_count': count, 'other_txns_affected': {'count': len(affected), 'abs': data._r(sum(abs(t['amount']) for t in affected))}})
-    return {'suggestions': suggestions, 'conflicts': conflicts}
+        amounts = defaultdict(list)
+        for t in group:
+            amounts[(round(abs(t['amount']), 2), 'out' if t['amount'] > 0 else 'in')].append(t)
+        for (amount, direction), subset in amounts.items():
+            cats = {t['category'] for t in subset}
+            others = [t for t in group if t not in subset]
+            if len(subset) >= min_count and len(cats) == 1 and None not in cats and others and all(t['category'] != next(iter(cats)) for t in others):
+                conditional_suggestions.append({'merchant': group[0]['merchant'], 'amount': amount, 'direction': direction, 'category': next(iter(cats)), 'count': len(subset), 'reason': 'Repeated amount and direction have a different category from other transactions.'})
+    return {'suggestions': suggestions, 'conflicts': conflicts, 'conditional_suggestions': conditional_suggestions}

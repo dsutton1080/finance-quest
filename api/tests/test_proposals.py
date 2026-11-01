@@ -71,3 +71,20 @@ async def test_flow_changes_transaction_totals(client, tmp_db):
     after = (await client.get('/transactions')).json()
     assert after['transactions'][0]['flow'] == 'spending'
     assert after['summary']['spent'] == 5.25
+
+
+async def test_conditional_rule_proposal_apply_undo_and_stale(client, tmp_db):
+    conv = chat.create_conversation(tmp_db, None, 'test')
+    draft = {'merchant_normalized': 'starbucks', 'name': None, 'category': 'FOOD_AND_DRINK', 'is_business': None, 'flow': None, 'review': None, 'amount_min': 5, 'amount_max': 5, 'direction': 'out', 'account_id': None, 'priority': 0}
+    snapshot = [before('transaction_rule_set', 'starbucks', 'rules', [])]
+    pid = make(tmp_db, conv, 'rule', draft, snapshot)
+    stale = make(tmp_db, conv, 'rule', draft, snapshot)
+    result = await client.post(f'/proposals/{pid}/apply')
+    assert result.status_code == 200, result.text
+    with db.connect(tmp_db) as conn:
+        assert conn.execute('SELECT count(*) FROM transaction_rules').fetchone()[0] == 1
+        assert conn.execute('SELECT actor FROM change_log').fetchone()[0] == 'agent'
+    assert (await client.post(f'/proposals/{stale}/apply')).status_code == 409
+    assert (await client.post(f"/changes/{result.json()['batch_id']}/undo")).status_code == 200
+    with db.connect(tmp_db) as conn:
+        assert conn.execute('SELECT count(*) FROM transaction_rules').fetchone()[0] == 0

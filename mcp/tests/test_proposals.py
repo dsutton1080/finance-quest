@@ -113,3 +113,21 @@ def test_fact_proposal_and_notes(tools, tmp_path):
         c.commit()
     combined = tools.CFG.notes()
     assert 'Old fact' in combined and '## Shared\n- Shared fact' in combined
+
+
+def test_conditional_rule_proposal_and_explanation(tools):
+    assert 'error' in tools.propose_rule('Grocer')
+    assert 'error' in tools.propose_rule('Grocer', category='bad')
+    assert 'error' in tools.propose_rule('Grocer', category='FOOD_AND_DRINK', amount_min=-1)
+    result = tools.propose_rule('Grocer', category='FOOD_AND_DRINK', direction='out')['proposal']
+    assert result['kind'] == 'rule'
+    assert 'Grocer' in result['title']
+    assert result['impact']['match_count'] >= 1
+    assert result['before'][0]['value'] == []
+    with db.connect(str(tools.CFG.db_path)) as c:
+        c.execute("INSERT INTO transaction_rules (merchant_normalized, category, created_at, updated_at) VALUES ('grocer', 'FOOD_AND_DRINK', 'x', 'x')")
+        rid = c.execute('SELECT max(id) FROM transaction_rules').fetchone()[0]
+        c.commit()
+    rows = tools.search_transactions(rule_id=rid)['transactions']
+    assert rows and all(t['category_rule_id'] == rid for t in rows)
+    assert any(r['id'] == rid and r['field'] == 'category' for r in tools.explain_transaction(rows[0]['transaction_id'])['rules'])

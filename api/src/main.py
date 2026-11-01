@@ -1349,31 +1349,11 @@ class RuleInput(BaseModel):
 
 
 def validate_rule(conn, draft):
-    import math
-    v = draft.model_dump(exclude={'id'})
-    v['merchant_normalized'] = normalize_merchant(v['merchant_normalized'])
-    if not v['merchant_normalized']:
-        raise HTTPException(422, 'merchant_normalized is required')
-    if v['category'] is not None and not is_valid_category(v['category']):
-        raise HTTPException(422, 'Invalid category')
-    if v['direction'] not in (None, 'out', 'in'):
-        raise HTTPException(422, 'Invalid direction')
-    if v['flow'] is not None and (v['flow'] not in OVERRIDABLE_FLOWS or (v['direction'] and not compatible(v['flow'], 1 if v['direction'] == 'out' else -1))):
-        raise HTTPException(422, 'Invalid or incompatible flow')
-    for field in ('amount_min', 'amount_max'):
-        if v[field] is not None and (not math.isfinite(v[field]) or v[field] < 0):
-            raise HTTPException(422, f'{field} must be nonnegative')
-    if v['amount_min'] is not None and v['amount_max'] is not None and v['amount_min'] > v['amount_max']:
-        raise HTTPException(422, 'amount_min must not exceed amount_max')
-    if v['review'] not in (None, 'mark_reviewed', 'needs_review'):
-        raise HTTPException(422, 'Invalid review action')
-    if all(v[k] is None for k in ('category', 'is_business', 'flow', 'review')):
-        raise HTTPException(422, 'At least one action is required')
-    if v['account_id'] is not None and not conn.execute('SELECT 1 FROM accounts WHERE account_id=?', (v['account_id'],)).fetchone():
-        raise HTTPException(422, 'Unknown account_id')
-    if v['is_business'] is not None:
-        v['is_business'] = int(v['is_business'])
-    return v
+    from finance_mcp import rules
+    try:
+        return rules.validate(conn, draft.model_dump(exclude={'id'}))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
 
 
 def _rule_rows(conn, conditional=None, include_pending=False):
@@ -1400,22 +1380,10 @@ async def preview_rule(draft: RuleInput):
     from finance_mcp import rules as rulelib
     with db.connect(get_settings().db_path) as conn:
         value = validate_rule(conn, draft)
-        rules = rulelib.load_rules(conn)
-        previous = next((r for r in rules if r['id'] == draft.id), None) if draft.id is not None else None
-        if draft.id is not None and previous is None:
-            raise HTTPException(404, 'unknown rule')
-        now = db.utcnow()
-        value.update(id=draft.id if draft.id is not None else max((r['id'] for r in rules), default=0) + 1, created_at=previous['created_at'] if previous else now, updated_at=now)
-        before = _rule_rows(conn, rules)
-        after = _rule_rows(conn, [r for r in rules if r['id'] != value['id']] + [value])
-        pairs = [(a, b) for a, b in zip(before, after) if rulelib.matches(value, a)]
-        keys = {'category': 'category', 'business': 'effective_business', 'flow': 'flow', 'review': 'effectively_reviewed'}
-        changes = {k: sum(a.get(f) != b.get(f) for a, b in pairs) for k, f in keys.items()}
-        overridden = sum(any(value[action] is not None and a.get(override) is not None for action, override in [('category','category_override'), ('is_business','business_override'), ('flow','flow_override')]) or (value['review'] is not None and a.get('reviewed_at') is not None and (value['review'] == 'mark_reviewed' or a['reviewed_at'] >= value['updated_at'])) for a, _ in pairs)
-        def values(row):
-            return {k: row.get(k) for k in ('category', 'effective_business', 'flow', 'effectively_reviewed')}
-        sample = [dict(transaction_id=a['transaction_id'], date=a['date'], merchant=a['merchant'], amount=a['amount'], before=values(a), after=values(b)) for a, b in sorted(pairs, key=lambda p: (p[0]['date'], p[0]['transaction_id']), reverse=True)[:10]]
-        return dict(match_count=len(pairs), total_abs=round(sum(abs(a['amount']) for a, _ in pairs), 2), changes=changes, overridden_count=overridden, sample=sample)
+        try:
+            return rulelib.preview(conn, _finance_data()[1], value, draft.id)
+        except ValueError as e:
+            raise HTTPException(404 if str(e) == 'unknown rule' else 422, str(e))
 
 
 @app.post('/rules')

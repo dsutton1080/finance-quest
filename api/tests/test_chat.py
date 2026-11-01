@@ -40,7 +40,7 @@ def _events(text):
 def test_tool_specs_cover_every_tool_with_person():
     specs = chat.tool_specs()
     names = {s["function"]["name"] for s in specs}
-    assert "finance_money_flow" in names and "finance_affordability_check" in names and len(specs) == 25
+    assert "finance_money_flow" in names and "finance_affordability_check" in names and len(specs) == 26
     assert "finance_goals_status" in names and "finance_event_costs" in names
     for s in specs:
         props = s["function"]["parameters"]["properties"]
