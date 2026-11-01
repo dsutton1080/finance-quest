@@ -18,11 +18,12 @@ def rules(conn):
     return {r["merchant_normalized"]: r["is_business"] for r in conn.execute("SELECT * FROM business_rules")}
 
 
-def annotate(row, merchant_rules):
+def annotate(row, merchant_rules, conditional=None):
     row["effective_business"], row["business_provenance"] = effective_business(
         row.get("business_override"),
-        merchant_rules.get(normalize_merchant(row.get("merchant_name") or row.get("name"))),
+        conditional["is_business"] if conditional else merchant_rules.get(normalize_merchant(row.get("merchant_name") or row.get("name"))),
         row.get("is_business", 0))
+    row["business_rule_id"] = conditional["id"] if conditional else None
     return row
 
 
@@ -41,7 +42,10 @@ def stream_state(conn, stream, merchant_rules, flows):
     key = normalize_merchant(stream["merchant_name"])
     state = {"is_business": stream.get("is_business", 0), "flow": None}
     override = None
-    rows = conn.execute("SELECT transaction_id, name, merchant_name, amount, business_override FROM transactions "
+    conditional = None
+    from finance_mcp.rules import load_rules, winners
+    transaction_rules = load_rules(conn)
+    rows = conn.execute("SELECT transaction_id, account_id, name, merchant_name, amount, business_override FROM transactions "
                         "WHERE account_id = ? AND pending = 0 ORDER BY date DESC, transaction_id DESC",
                         (stream["account_id"],))
     for t in rows:
@@ -52,8 +56,9 @@ def stream_state(conn, stream, merchant_rules, flows):
             # designation. This helper is shared by the API and agent tools.
             if t["amount"] > 0 or flow in OWNER_FLOWS:
                 override = t["business_override"]
+                conditional = winners(transaction_rules, dict(t))["is_business"]
                 state["flow"] = flow
                 break
     state["effective_business"], state["business_provenance"] = effective_business(
-        override, merchant_rules.get(key), state["is_business"])
+        override, conditional["is_business"] if conditional else merchant_rules.get(key), state["is_business"])
     return state

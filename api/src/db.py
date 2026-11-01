@@ -295,6 +295,18 @@ CREATE TABLE chat_proposals (
 );
 CREATE INDEX idx_chat_proposals_conversation ON chat_proposals(conversation_id, id);
 """,
+    11: """CREATE TABLE transaction_rules (
+        id INTEGER PRIMARY KEY, name TEXT, merchant_normalized TEXT NOT NULL,
+        amount_min REAL CHECK(amount_min IS NULL OR amount_min >= 0),
+        amount_max REAL CHECK(amount_max IS NULL OR amount_max >= 0),
+        direction TEXT CHECK(direction IN ('out','in')),
+        account_id TEXT REFERENCES accounts(account_id), category TEXT,
+        is_business INTEGER CHECK(is_business IN (0,1)), flow TEXT,
+        review TEXT CHECK(review IN ('mark_reviewed','needs_review')),
+        priority INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        CHECK(amount_min IS NULL OR amount_max IS NULL OR amount_min <= amount_max),
+        CHECK(category IS NOT NULL OR is_business IS NOT NULL OR flow IS NOT NULL OR review IS NOT NULL)
+    );""",
     10: """ALTER TABLE transactions ADD COLUMN flow_override TEXT; CREATE TABLE flow_rules (merchant_normalized TEXT PRIMARY KEY, flow TEXT NOT NULL, created_at TEXT NOT NULL);""",
     9: "CREATE TABLE household_facts (fact_id TEXT PRIMARY KEY, person_id INTEGER REFERENCES people(id), text TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);",
 }

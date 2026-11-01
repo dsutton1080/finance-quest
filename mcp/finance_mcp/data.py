@@ -325,14 +325,12 @@ def _load_txns(conn, start: str | None = None, end: str | None = None,
              for r in conn.execute("SELECT merchant_normalized, category FROM category_overrides")}
     merchant_rules = book_rules.rules(conn)
     flow_rules = {r[0]: r[1] for r in conn.execute("SELECT merchant_normalized, flow FROM flow_rules")}
+    from . import rules as transaction_rules
+    conditional = transaction_rules.load_rules(conn)
     out = []
     for r in rows:
-        d = book_rules.annotate(dict(r), merchant_rules)
+        d = transaction_rules.apply(dict(r), conditional, rules, merchant_rules, flow_rules)
         d["merchant"] = d["merchant_name"] or d["name"]
-        d["flow_rule"] = flow_rules.get(normalize_merchant(d["merchant"]))
-        d["category"], d["category_source"] = effective_category(
-            d["category_override"], rules.get(normalize_merchant(d["merchant"])), d["pfc_primary"]
-        )
         out.append(d)
     return out
 
@@ -513,7 +511,7 @@ def classify(txns: list[dict[str, Any]], cfg: Config) -> None:
             reason, detail = "flow_override", key
         elif rule and compatible(rule, amt):
             t["flow"] = rule
-            reason, detail = "flow_rule", key
+            reason, detail = ("transaction_rule", t["flow_rule_id"]) if t.get("flow_rule_id") else ("flow_rule", key)
         elif t.get("owner_flow"):
             t["flow"] = t["owner_flow"]
             reason, detail = "owner_flow", t["owner_flow"]
@@ -549,7 +547,7 @@ def classify(txns: list[dict[str, Any]], cfg: Config) -> None:
             t["flow"] = "spending"
             reason, detail = "default_spending", "Default consumption bucket"
         t["flow_reason"] = {"code": reason, "detail": detail}
-        t["flow_source"] = {"flow_override": "override", "flow_rule": "rule"}.get(reason, "auto")
+        t["flow_source"] = {"flow_override": "override", "flow_rule": "rule", "transaction_rule": "rule"}.get(reason, "auto")
         t["flow_label"] = FLOW_LABELS.get(t["flow"], t["flow"].replace("_", " ").title())
 
 

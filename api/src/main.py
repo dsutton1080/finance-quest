@@ -352,7 +352,7 @@ async def transactions(
     if pending is not None:
         clauses.append("t.pending = ?"); params.append(int(pending))
     if needs_review:
-        clauses.extend(["t.reviewed_at IS NULL", "t.date >= ?"])
+        clauses.extend(["t.date >= ?"])
         params.append((db.local_today() - timedelta(days=30)).isoformat())
     where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
 
@@ -372,6 +372,8 @@ async def transactions(
         data.classify(all_txns, cfg)
         flow_map = {t["transaction_id"]: t for t in all_txns}
         flow_rules = {r[0]: r[1] for r in conn.execute("SELECT merchant_normalized, flow FROM flow_rules")}
+        from finance_mcp import rules as transaction_rules
+        conditional = transaction_rules.load_rules(conn)
         # Retain owner-flow annotations for excluded legs; single-person peer
         # transfers otherwise follow the same classification as agent reports.
         if person is not None and books == "personal":
@@ -380,23 +382,23 @@ async def transactions(
 
     out = []
     for r in rows:
-        d = book_rules.annotate(dict(r), merchant_rules)
+        d = transaction_rules.apply(dict(r), conditional, rules, merchant_rules, flow_rules)
+        if needs_review and d["effectively_reviewed"]:
+            continue
         classified = flow_map.get(d["transaction_id"], {})
         d.update({k: classified.get(k) for k in ("flow", "flow_source", "flow_label")})
         # Events span both books: a business expense on a trip still counts.
         if event_id is None and not any_books and not book_rules.in_books(d, books):
             continue
         merchant_key = normalize_merchant(d.get("merchant_name") or d.get("name"))
-        cat, provenance = effective_category(
-            d.get("category_override"), rules.get(merchant_key), d.get("pfc_primary")
-        )
+        cat, provenance = d["category"], d["category_source"]
         d["effective_category"] = cat
         d["category_provenance"] = provenance
         d["category_label"] = PFC_PRIMARY.get(cat, cat.replace("_", " ").title())
         if d["pending"]:
             # Provisional singleton classification must never change settled
             # transfer associations or contribute to the Flow-compatible totals.
-            provisional = {**d, "category": cat, "flow_rule": flow_rules.get(merchant_key)}
+            provisional = {**d, "category": cat, "flow_rule": d["flow_rule"]}
             data.classify([provisional], cfg)
             d.update({k: provisional[k] for k in ("flow", "flow_source", "flow_label")})
         label = {

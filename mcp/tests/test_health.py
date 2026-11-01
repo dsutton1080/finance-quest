@@ -32,3 +32,22 @@ def test_health_queue_and_rules(tools):
         c.execute("UPDATE transactions SET category_override='ENTERTAINMENT' WHERE transaction_id='1'")
         c.commit()
     assert tools.suggest_rules()['conflicts']
+
+
+def test_conditional_review_health(tools):
+    with db.connect(str(tools.CFG.db_path)) as c:
+        c.execute('DELETE FROM transactions')
+        c.execute("INSERT INTO transactions (transaction_id, account_id, amount, date, name, pfc_primary, updated_at) VALUES ('review-rule', 'a-d', 100, '2026-09-01', 'Shop', 'FOOD_AND_DRINK', 'x')")
+        c.execute("INSERT INTO transaction_rules (merchant_normalized, review, created_at, updated_at) VALUES ('shop', 'mark_reviewed', '2026-01-01', '2026-01-02')")
+        c.commit()
+    assert tools.data_health('2026-09')['reviewed']['pct_by_amount'] == 100
+    assert not tools.cleanup_queue('2026-09')['items']
+    with db.connect(str(tools.CFG.db_path)) as c:
+        c.execute("UPDATE transaction_rules SET review='needs_review'")
+        c.execute("UPDATE transactions SET reviewed_at='2026-01-01'")
+        c.commit()
+    assert tools.cleanup_queue('2026-09')['items'][0]['reason'] == 'rule_flagged'
+    with db.connect(str(tools.CFG.db_path)) as c:
+        c.execute("UPDATE transactions SET reviewed_at='2026-01-03'")
+        c.commit()
+    assert not tools.cleanup_queue('2026-09')['items']

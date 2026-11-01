@@ -144,3 +144,22 @@ async def test_link_token_sandbox_allowed(client):
     r = await client.post("/link/token", json={})
     assert r.status_code == 200
     assert r.json() == {"link_token": "lt-1", "update_mode": False}
+
+
+async def test_conditional_category_consistent_across_views(client, tmp_db, monkeypatch):
+    _seed_data(tmp_db)
+    monkeypatch.setattr(db, 'local_today', lambda: date(2026, 6, 15))
+    from src.categorize import normalize_merchant
+    from src.main import _finance_data
+    with db.connect(tmp_db) as conn:
+        conn.execute("INSERT INTO transaction_rules (merchant_normalized, category, created_at, updated_at) VALUES (?, 'TRAVEL', '2026-01-01', '2026-01-01')", (normalize_merchant('SQ *COFFEE SHOP #12'),))
+        conn.commit()
+        data, cfg = _finance_data()
+        classified = data.load_classified(conn, cfg, '2026-06-01', '2026-06-30')
+    assert classified[0]['category'] == 'TRAVEL'
+    transactions = (await client.get('/transactions')).json()['transactions']
+    assert transactions[0]['effective_category'] == 'TRAVEL'
+    categories = (await client.get('/categories')).json()['categories']
+    assert next(c for c in categories if c['code'] == 'TRAVEL')['month_spend'] == 25
+    flow = (await client.get('/flow', params={'start': '2026-06-01', 'end': '2026-06-30'})).json()
+    assert any(n['id'] == 'category:TRAVEL' and n['amount'] == 25 for n in flow['nodes'])

@@ -102,6 +102,12 @@ export type Transaction = {
   flow_label: string;
   category_provenance: "override" | "rule" | "plaid" | "none";
   event_id: number | null;
+  category_rule_id: number | null;
+  business_rule_id: number | null;
+  flow_rule_id: number | null;
+  review_rule_id: number | null;
+  review_rule: "mark_reviewed" | "needs_review" | null;
+  effectively_reviewed: boolean;
   reviewed_at: string | null;
 };
 

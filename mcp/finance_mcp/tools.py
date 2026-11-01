@@ -529,6 +529,7 @@ def event_costs(event: str | None = None, person: str | None = None,
     books: "personal" (default, excludes business charges) or "business" (only them).
     The app's Events page shows both books combined; add the two if asked for its total."""
     from src import event_totals
+    from . import rules as transaction_rules
     with Ctx(person, books) as x:
         events = x.conn.execute("SELECT * FROM events ORDER BY start_date DESC, id DESC").fetchall()
         rules = event_totals.category_rules(x.conn)
@@ -537,7 +538,7 @@ def event_costs(event: str | None = None, person: str | None = None,
 
         def scoped(rows):
             return [r for r in rows if (x.pid is None or r["person_id"] == x.pid)
-                    and data.book_rules.in_books(data.book_rules.annotate(dict(r), merchant_rules), x.books)]
+                    and data.book_rules.in_books(data.book_rules.annotate(dict(r), merchant_rules, transaction_rules.winners(rules.get(None, []), dict(r))['is_business']), x.books)]
 
         if event is None:
             rows = scoped(event_totals.tagged(x.conn))
@@ -644,11 +645,12 @@ def merchant_profile(merchant: str, person: str | None = None,
 def _proposal_rows(conn):
     rules = {r[0]: r[1] for r in conn.execute('SELECT merchant_normalized, category FROM category_overrides')}
     business = data.book_rules.rules(conn)
+    from . import rules as transaction_rules
+    conditional = transaction_rules.load_rules(conn)
     rows = []
     for row in conn.execute('SELECT t.*, a.is_business FROM transactions t JOIN accounts a ON a.account_id=t.account_id'):
-        t = data.book_rules.annotate(dict(row), business)
+        t = transaction_rules.apply(dict(row), conditional, rules, business, {})
         t['key'] = data.normalize_merchant(t['merchant_name'] or t['name'])
-        t['category'], _ = data.effective_category(t['category_override'], rules.get(t['key']), t['pfc_primary'])
         rows.append(t)
     return rows
 

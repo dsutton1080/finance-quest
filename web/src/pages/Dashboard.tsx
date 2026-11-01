@@ -28,6 +28,7 @@ import { PullToRefreshIndicator, usePullToRefresh } from "../lib/usePullToRefres
 import { paceNote, paceTone } from "../lib/budgetPace";
 
 const healthLabels: Record<string, string> = {
+  rule_flagged: "transactions your rules flagged",
   uncategorized: "uncategorized transactions", other_inflow: "other income to check",
   external_transfer_out: "outgoing transfers to check", peer_payment: "peer payments to check",
   unmatched_transfer: "transfers we couldn't match", split_merchant: "merchants with mixed categories",

@@ -5,7 +5,7 @@ import { Owner, usePeople } from '../lib/people';
 import TransactionDetail from '../components/TransactionDetail';
 import { displayName } from '../lib/display';
 
-const reasons: Record<string,string> = {other_inflow:"Money came in but we couldn't tell if it's income or a transfer", unmatched_transfer:'Looks like a transfer but no matching account movement', external_transfer_out:"Money left to an account we don't track", peer_payment:'Payment to a person — what was it for?', uncategorized:'This transaction needs a category', large_unreviewed:'Large purchase not yet reviewed'};
+const reasons: Record<string,string> = {rule_flagged: "Flagged by your rules",other_inflow:"Money came in but we couldn't tell if it's income or a transfer", unmatched_transfer:'Looks like a transfer but no matching account movement', external_transfer_out:"Money left to an account we don't track", peer_payment:'Payment to a person — what was it for?', uncategorized:'This transaction needs a category', large_unreviewed:'Large purchase not yet reviewed'};
 const currentMonth = () => new Date().toLocaleDateString('en-CA', {year:'numeric',month:'2-digit'});
 export default function Cleanup() {
   const {view} = usePeople();

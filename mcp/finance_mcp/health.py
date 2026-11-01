@@ -3,16 +3,17 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 from . import data
 
-PRIORITIES = ['uncategorized', 'other_inflow', 'external_transfer_out', 'peer_payment', 'unmatched_transfer', 'split_merchant', 'large_unreviewed']
+PRIORITIES = ['rule_flagged', 'uncategorized', 'other_inflow', 'external_transfer_out', 'peer_payment', 'unmatched_transfer', 'split_merchant', 'large_unreviewed']
 LARGE_UNREVIEWED = 100
 
 def audit_reason(t):
-    return ('uncategorized' if not t['category'] or t['category'] == 'UNCATEGORIZED' else
+    return ('rule_flagged' if t.get('review_rule') == 'needs_review' and not t.get('effectively_reviewed') else
+            'uncategorized' if not t['category'] or t['category'] == 'UNCATEGORIZED' else
             'other_inflow' if t['flow_source'] == 'auto' and t['flow'] == 'other_inflow' else
             'external_transfer_out' if t['flow_source'] == 'auto' and t['flow'] == 'external_transfer_out' else
             'peer_payment' if t['flow_source'] == 'auto' and data._is_peer_payment(t) and t['category_source'] != 'override' else
             'unmatched_transfer' if t['flow_source'] == 'auto' and data._is_transfer_like(t) and t['flow'] != 'internal' else
-            'large_unreviewed' if not t.get('reviewed_at') and abs(t['amount']) >= LARGE_UNREVIEWED else None)
+            'large_unreviewed' if not t.get('effectively_reviewed') and abs(t['amount']) >= LARGE_UNREVIEWED else None)
 
 def _rows(conn, cfg, month, person_id, books):
     first, last = data._month_bounds(month)
@@ -29,7 +30,7 @@ FIELDS = [('category_override', 'category', 'merchant_rule'), ('flow_override', 
 def _health(conn, cfg, month, person_id, books):
     rows = _rows(conn, cfg, month, person_id, books)
     total = sum(abs(t['amount']) for t in rows)
-    reviewed = [t for t in rows if t.get('reviewed_at')]
+    reviewed = [t for t in rows if t.get('effectively_reviewed')]
     reviewed_abs = sum(abs(t['amount']) for t in reviewed)
     issues = {}
     for t in rows:
@@ -41,11 +42,16 @@ def _health(conn, cfg, month, person_id, books):
     issue_abs = sum(i['abs'] for i in issues.values())
     overrides = covered = 0
     rules = _rules(conn)
+    from . import rules as transaction_rules
+    conditional = transaction_rules.load_rules(conn)
     for t in rows:
         key = data.normalize_merchant(t['merchant'])
-        for (field, _, _), rule in zip(FIELDS, rules):
+        winners = transaction_rules.winners(conditional, t)
+        for (field, _, _), rule, action in zip(FIELDS, rules, ('category', 'flow', 'is_business')):
             if t.get(field) is not None:
-                overrides += 1; covered += rule.get(key) == t[field]
+                winner = winners[action]
+                value = winner[action] if winner else rule.get(key)
+                overrides += 1; covered += value == t[field]
     return {'month': month, 'txn_count': len(rows), 'total_abs': data._r(total),
             'reviewed': {'count': len(reviewed), 'abs': data._r(reviewed_abs), 'pct_by_amount': round(100 * reviewed_abs / total, 1) if total else 0},
             'issues': issues, 'issue_abs': data._r(issue_abs),
@@ -61,7 +67,7 @@ def data_health(conn, cfg, month, person_id=None, books='personal'):
     return result
 
 def cleanup_queue(conn, cfg, month, person_id=None, books='personal', limit=50):
-    rows = [t for t in _rows(conn, cfg, month, person_id, books) if not t.get('reviewed_at')]
+    rows = [t for t in _rows(conn, cfg, month, person_id, books) if not t.get('effectively_reviewed')]
     rows.sort(key=lambda t: (PRIORITIES.index(audit_reason(t)) if audit_reason(t) else len(PRIORITIES), -abs(t['amount']), t['date']))
     return [{'transaction_id': t['transaction_id'], 'date': t['date'], 'merchant': t['merchant'], 'amount': t['amount'],
              'reason': audit_reason(t) or 'unreviewed', 'category': {'code': t['category'], 'label': cfg.label(t['category'])},
