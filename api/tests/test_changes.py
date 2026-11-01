@@ -77,3 +77,22 @@ async def test_health_and_reviewed_batch(client, tmp_db):
     assert (await client.post('/changes/' + batch['batch_id'] + '/undo')).status_code == 200
     with db.connect(tmp_db) as conn:
         assert conn.execute("SELECT reviewed_at FROM transactions WHERE transaction_id='t'").fetchone()[0] is None
+
+
+async def test_cleanup_answer_is_undoable(client, tmp_db):
+    response = await client.post('/transactions/t/cleanup-answer', json={'flow': 'spending'})
+    assert response.status_code == 200
+    batch_id = response.json()['batch_id']
+    with db.connect(tmp_db) as conn:
+        row = conn.execute("SELECT flow_override, reviewed_at FROM transactions WHERE transaction_id='t'").fetchone()
+        assert row['flow_override'] == 'spending' and row['reviewed_at']
+    assert (await client.post(f'/changes/{batch_id}/undo')).status_code == 200
+    with db.connect(tmp_db) as conn:
+        row = conn.execute("SELECT flow_override, reviewed_at FROM transactions WHERE transaction_id='t'").fetchone()
+        assert row['flow_override'] is None and row['reviewed_at'] is None
+
+
+async def test_reviewed_patch_returns_batch_id(client):
+    response = await client.patch('/transactions/t/reviewed', json={'reviewed': True})
+    assert response.status_code == 200
+    assert response.json()['batch_id']

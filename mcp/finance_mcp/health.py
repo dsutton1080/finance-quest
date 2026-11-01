@@ -70,7 +70,7 @@ def cleanup_queue(conn, cfg, month, person_id=None, books='personal', limit=50):
     rows = [t for t in _rows(conn, cfg, month, person_id, books) if not t.get('effectively_reviewed')]
     rows.sort(key=lambda t: (PRIORITIES.index(audit_reason(t)) if audit_reason(t) else len(PRIORITIES), -abs(t['amount']), t['date']))
     return [{'transaction_id': t['transaction_id'], 'date': t['date'], 'merchant': t['merchant'], 'amount': t['amount'],
-             'reason': audit_reason(t) or 'unreviewed', 'category': {'code': t['category'], 'label': cfg.label(t['category'])},
+             'merchant_key': data.normalize_merchant(t['merchant']), 'reason': audit_reason(t) or 'unreviewed', 'category': {'code': t['category'], 'label': cfg.label(t['category'])},
              'category_source': t['category_source'], 'flow': t['flow'], 'flow_label': t['flow_label'], 'flow_source': t['flow_source'],
              'effective_business': t['effective_business'], 'reviewed': False} for t in rows[:max(0, limit)]]
 

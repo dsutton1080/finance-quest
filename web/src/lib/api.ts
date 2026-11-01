@@ -256,7 +256,7 @@ export const patchCategory = (
     body: JSON.stringify({ category, apply_to_merchant: applyToMerchant }),
   });
 export const patchReviewed = (id: string, reviewed: boolean) =>
-  req(`/transactions/${id}/reviewed`, { method: "PATCH", body: JSON.stringify({ reviewed }) });
+  req<{transaction_id:string; reviewed:boolean; batch_id:string}>(`/transactions/${id}/reviewed`, { method: "PATCH", body: JSON.stringify({ reviewed }) });
 
 export const putBudget = (category: string, monthlyLimit: number, person: number) =>
   req(`/budgets/${category}?person=${person}`, {
@@ -456,18 +456,20 @@ export const saveFact = (value: {person_id: number | null; text: string}, id?: s
 export const deleteFact = (id: string) => req(`/facts/${encodeURIComponent(id)}`, {method: 'DELETE'});
 
 export const FLOW_LABELS: Record<string, string> = { spending: "Spending", income: "Income", other_inflow: "Other money in", internal: "Transfer between own accounts", investment: "Investment", external_transfer_out: "Transfer out" };
-export const patchFlow = (id: string, flow: string | null, applyToMerchant: boolean) => req(`/transactions/${encodeURIComponent(id)}/flow`, { method: "PATCH", body: JSON.stringify({ flow, apply_to_merchant: applyToMerchant }) });
+export const patchFlow = (id: string, flow: string | null, applyToMerchant: boolean) => req<{transaction_id:string; flow:string|null; batch_id:string}>(`/transactions/${encodeURIComponent(id)}/flow`, { method: "PATCH", body: JSON.stringify({ flow, apply_to_merchant: applyToMerchant }) });
 export type FlowRule = { merchant_normalized: string; flow: string };
 export const getFlowRules = () => req<FlowRule[]>("/flow-rules");
 export const putFlowRule = (key: string, flow: string) => req(`/flow-rules/${encodeURIComponent(key)}`, { method: "PUT", body: JSON.stringify({flow}) });
 export const deleteFlowRule = (key: string) => req(`/flow-rules/${encodeURIComponent(key)}`, { method: "DELETE" });
 
 export type Health = {txn_count:number; score:number; previous_month_score:number; reviewed:{pct_by_amount:number}; issues:Record<string,{count:number;abs:number}>};
-export type CleanupItem = {transaction_id:string; date:string; merchant:string; amount:number; reason:string; category:{code:string;label:string}; flow_label:string; effective_business:boolean};
+export type CleanupItem = {transaction_id:string; date:string; merchant:string; merchant_key:string; amount:number; reason:string; category:{code:string;label:string}; flow_label:string; effective_business:boolean};
 export type RuleSuggestion = {kind:'merchant_rule'|'flow_rule'|'business_rule'; merchant:string; key:string; value:string|boolean; label:string; other_txns_affected:{count:number;abs:number}};
 export const getHealth = (month:string, person:PersonScope) => req<Health>(scoped(`/data-health?month=${month}`, person));
 export const getCleanup = (month:string, person:PersonScope) => req<{items:CleanupItem[]}>(scoped(`/cleanup-queue?month=${month}&limit=200`, person));
 export const getSuggestions = (person:PersonScope) => req<{suggestions:RuleSuggestion[]}>(scoped('/rule-suggestions', person));
+export const reviewedBatch = (transactionIds:string[], reviewed = true) => req<{transaction_ids:string[]; reviewed:boolean; batch_id:string}>('/transactions/reviewed-batch', {method:'POST', body:JSON.stringify({transaction_ids:transactionIds, reviewed})});
+export const cleanupAnswer = (id:string, answer:{flow?:string|null;category?:string|null}) => req<{transaction_id:string; flow:string|null; category:string|null; reviewed:boolean; batch_id:string}>(`/transactions/${encodeURIComponent(id)}/cleanup-answer`, {method:'POST', body:JSON.stringify(answer)});
 
 export type RuleDraft = { id?: number; name?: string | null; merchant_normalized: string; amount_min?: number | null; amount_max?: number | null; direction?: 'out' | 'in' | null; account_id?: string | null; category?: string | null; is_business?: boolean | number | null; flow?: string | null; review?: 'mark_reviewed' | 'needs_review' | null; priority?: number };
 export type Rule = RuleDraft & { id: number; created_at: string; updated_at: string };

@@ -20,7 +20,7 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from . import recurring, books as book_rules
 from .flows import OVERRIDABLE_FLOWS, FLOW_LABELS, compatible
-from .models import FlowPatch, FlowRulePut, ReviewedBatch
+from .models import CleanupAnswer, FlowPatch, FlowRulePut, ReviewedBatch
 from .merchants import display_name
 from .books import Books
 from . import chat, db, networth, proposals
@@ -478,7 +478,7 @@ async def patch_flow(transaction_id: str, patch: FlowPatch):
         if patch.apply_to_merchant and patch.flow is not None and key:
             writer.set('merchant_flow_rule', key, 'flow', patch.flow)
         conn.commit()
-    return {'transaction_id': transaction_id, 'flow': patch.flow}
+    return {'transaction_id': transaction_id, 'flow': patch.flow, 'batch_id': writer.batch_id}
 
 
 @app.get("/flow-rules")
@@ -520,21 +520,23 @@ async def patch_category(transaction_id: str, patch: CategoryPatch):
         ).fetchone()
         if not row:
             raise HTTPException(404, "unknown transaction")
-        Writer(conn, 'user', 'web').set_txn_category(transaction_id, patch.category, patch.apply_to_merchant)
+        writer = Writer(conn, 'user', 'web')
+        writer.set_txn_category(transaction_id, patch.category, patch.apply_to_merchant)
         conn.commit()
     return {"transaction_id": transaction_id, "category": patch.category,
-            "applied_to_merchant": patch.apply_to_merchant}
+            "applied_to_merchant": patch.apply_to_merchant, "batch_id": writer.batch_id}
 
 
 @app.patch("/transactions/{transaction_id}/reviewed")
 async def patch_reviewed(transaction_id: str, patch: ReviewedPatch):
     with db.connect(get_settings().db_path) as conn:
         try:
-            Writer(conn, 'user', 'web').set_reviewed(transaction_id, patch.reviewed)
+            writer = Writer(conn, 'user', 'web')
+            writer.set_reviewed(transaction_id, patch.reviewed)
         except KeyError:
             raise HTTPException(404, "unknown transaction")
         conn.commit()
-    return {"transaction_id": transaction_id, "reviewed": patch.reviewed}
+    return {"transaction_id": transaction_id, "reviewed": patch.reviewed, "batch_id": writer.batch_id}
 
 
 @app.get("/categories")
@@ -1332,6 +1334,29 @@ async def reviewed_batch(body: ReviewedBatch):
         for txn in ids: writer.set_reviewed(txn, body.reviewed)
         conn.commit()
         return {'transaction_ids': ids, 'reviewed': body.reviewed, 'batch_id': writer.batch_id}
+
+
+@app.post('/transactions/{transaction_id}/cleanup-answer')
+async def cleanup_answer(transaction_id: str, answer: CleanupAnswer):
+    if answer.flow is not None and answer.flow not in OVERRIDABLE_FLOWS:
+        raise HTTPException(422, 'unknown flow')
+    if answer.category is not None and not is_valid_category(answer.category):
+        raise HTTPException(422, f'unknown category {answer.category}')
+    with db.connect(get_settings().db_path) as conn:
+        row = conn.execute('SELECT amount FROM transactions WHERE transaction_id=?', (transaction_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'unknown transaction')
+        if answer.flow is not None and not compatible(answer.flow, row['amount']):
+            raise HTTPException(422, 'flow incompatible with transaction amount')
+        writer = Writer(conn, 'user', 'web')
+        if answer.flow is not None:
+            writer.set('transaction', transaction_id, 'flow_override', answer.flow)
+        if answer.category is not None:
+            writer.set_txn_category(transaction_id, answer.category)
+        writer.set_reviewed(transaction_id, True)
+        conn.commit()
+    return {'transaction_id': transaction_id, 'flow': answer.flow, 'category': answer.category,
+            'reviewed': True, 'batch_id': writer.batch_id}
 
 class RuleInput(BaseModel):
     name: str | None = None

@@ -108,3 +108,72 @@ test('skipped items can be reviewed again', async ({page, request}, info) => {
   await page.getByRole('button',{name:'Review skipped'}).click();
   await expect(page.getByRole('button',{name:'Skip'})).toBeVisible();
 });
+
+test('batch review removes a repeated merchant and undo restores it', async ({page, request}) => {
+  const api = process.env.TB_API_URL!;
+  const person = (await (await request.get(`${api}/people`)).json()).people[0].id;
+  const transactions = (await (await request.get(`${api}/transactions?limit=500&person=${person}`)).json()).transactions;
+  const months = [...new Set(transactions.map((t:any) => t.date.slice(0,7)))];
+  let chosen: {month:string; item:any; count:number} | undefined;
+  for (const month of months) {
+    const items = (await (await request.get(`${api}/cleanup-queue?month=${month}&person=${person}&limit=200`)).json()).items;
+    const item = items.find((x:any) => x.reason === 'unreviewed' && items.filter((y:any) => y.merchant_key === x.merchant_key && y.reason === x.reason).length > 1);
+    if (item) { chosen = {month, item, count:items.filter((y:any) => y.merchant_key === item.merchant_key && y.reason === item.reason).length}; break; }
+  }
+  test.skip(!chosen, 'Need repeated routine merchant in seeded cleanup queue');
+  const before = (await (await request.get(`${api}/cleanup-queue?month=${chosen!.month}&person=${person}&limit=200`)).json()).items;
+  try {
+    await page.goto(`/cleanup?month=${chosen!.month}`);
+    await page.getByRole('button',{name:/^Routine ·/}).click();
+    const routine = before.filter((x:any) => x.reason === 'unreviewed');
+    for (let i=0; i<routine.findIndex((x:any) => x.transaction_id === chosen!.item.transaction_id); i++) await page.getByRole('button',{name:'Skip'}).click();
+    const button = page.getByRole('button', {name: new RegExp(`Looks right \\+ ${chosen!.count - 1} more from`)});
+    await button.click();
+    await expect(page.getByRole('status')).toContainText('Marked reviewed');
+    await expect.poll(async () => (await (await request.get(`${api}/cleanup-queue?month=${chosen!.month}&person=${person}&limit=200`)).json()).items.filter((x:any) => x.merchant_key === chosen!.item.merchant_key && x.reason === chosen!.item.reason).length).toBe(0);
+    await page.getByRole('button',{name:'Undo'}).click();
+    await expect.poll(async () => (await (await request.get(`${api}/cleanup-queue?month=${chosen!.month}&person=${person}&limit=200`)).json()).items.filter((x:any) => x.merchant_key === chosen!.item.merchant_key && x.reason === chosen!.item.reason).length).toBe(chosen!.count);
+  } finally {
+    const after = (await (await request.get(`${api}/cleanup-queue?month=${chosen!.month}&person=${person}&limit=200`)).json()).items;
+    for (const item of before.filter((x:any) => !after.some((y:any) => y.transaction_id === x.transaction_id))) await request.patch(`${api}/transactions/${item.transaction_id}/reviewed`, {data:{reviewed:false}});
+  }
+});
+
+test('quick answer marks an external transfer reviewed with its selected flow', async ({page, request}) => {
+  const api = process.env.TB_API_URL!;
+  const person = (await (await request.get(`${api}/people`)).json()).people[0].id;
+  const transactions = (await (await request.get(`${api}/transactions?limit=500&person=${person}`)).json()).transactions;
+  const months = [...new Set(transactions.map((t:any) => t.date.slice(0,7)))];
+  let chosen: {month:string; item:any} | undefined;
+  for (const month of months) {
+    const items = (await (await request.get(`${api}/cleanup-queue?month=${month}&person=${person}&limit=200`)).json()).items;
+    const item = items.find((x:any) => x.reason === 'external_transfer_out');
+    if (item) { chosen = {month,item}; break; }
+  }
+  test.skip(!chosen, 'Need external transfer in seeded cleanup queue');
+  try {
+    await page.goto(`/cleanup?month=${chosen!.month}`);
+    await page.getByRole('button',{name:/^Needs a decision ·/}).click();
+    const queue = (await (await request.get(`${api}/cleanup-queue?month=${chosen!.month}&person=${person}&limit=200`)).json()).items;
+    const choices = queue.filter((x:any) => ['rule_flagged','uncategorized','other_inflow','external_transfer_out','peer_payment','unmatched_transfer','split_merchant'].includes(x.reason));
+    for (let i=0; i<choices.findIndex((x:any) => x.transaction_id === chosen!.item.transaction_id); i++) await page.getByRole('button',{name:'Skip'}).click();
+    await page.getByRole('button',{name:'Paid someone (spending)'}).click();
+    await expect.poll(async () => (await (await request.get(`${api}/transactions?start=${chosen!.item.date}&end=${chosen!.item.date}&person=${person}`)).json()).transactions.find((t:any) => t.transaction_id === chosen!.item.transaction_id)).toMatchObject({flow_override:'spending'});
+  } finally {
+    await request.patch(`${api}/transactions/${chosen!.item.transaction_id}/flow`, {data:{flow:null,apply_to_merchant:false}});
+    await request.patch(`${api}/transactions/${chosen!.item.transaction_id}/reviewed`, {data:{reviewed:false}});
+  }
+});
+
+test('cleanup reason filters show current queue counts', async ({page, request}) => {
+  const api = process.env.TB_API_URL!;
+  const person = (await (await request.get(`${api}/people`)).json()).people[0].id;
+  const {month, items} = await cleanupMonth(request, person);
+  const decision = items.filter((x:any) => ['rule_flagged','uncategorized','other_inflow','external_transfer_out','peer_payment','unmatched_transfer','split_merchant'].includes(x.reason)).length;
+  const large = items.filter((x:any) => x.reason === 'large_unreviewed').length;
+  await page.goto(`/cleanup?month=${month}`);
+  await expect(page.getByRole('button',{name:`Needs a decision · ${decision}`})).toBeVisible();
+  await expect(page.getByRole('button',{name:`Large · ${large}`})).toBeVisible();
+  await expect(page.getByRole('button',{name:`Routine · ${items.length-decision-large}`})).toBeVisible();
+  await expect(page.getByRole('button',{name:`All · ${items.length}`})).toBeVisible();
+});

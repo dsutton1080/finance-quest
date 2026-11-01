@@ -14,6 +14,7 @@ def test_health_queue_and_rules(tools):
     assert 'split_merchant' not in result['issues'] and 'large_unreviewed' not in result['issues']
     assert result['score'] == 68
     queue = tools.cleanup_queue('2026-09')['items']
+    assert queue[0]['merchant_key'] == 'shop'
     assert '2' not in [x['transaction_id'] for x in queue]
     assert queue[-1]['transaction_id'] == '3'
     with db.connect(str(tools.CFG.db_path)) as c:

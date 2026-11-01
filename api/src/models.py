@@ -64,3 +64,8 @@ class FlowRulePut(BaseModel):
 class ReviewedBatch(BaseModel):
     transaction_ids: list[str] = Field(max_length=200)
     reviewed: bool
+
+
+class CleanupAnswer(BaseModel):
+    flow: str | None = None
+    category: str | None = None
