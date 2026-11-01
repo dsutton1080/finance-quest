@@ -88,12 +88,13 @@ export default function App() {
         id="app-header"
         className="sticky top-0 z-40 border-b border-slate-800 bg-slate-900/95 backdrop-blur"
       >
-        <div className="mx-auto max-w-6xl px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2 pr-11"><Link to="/" className="inline-flex min-h-11 shrink-0 items-center text-lg font-bold text-emerald-300">Finance Quest</Link><SyncChip /></div>
-          <button aria-label={hidden ? "Show balances" : "Hide balances"} aria-pressed={hidden} onClick={() => setBalancesHidden(!hidden)} className="float-right grid min-h-11 min-w-11 place-items-center rounded-lg text-slate-300"><Icon name={hidden ? "eye-off" : "eye"} /></button>
+        {/* Phone: brand + eye, then people. Desktop: brand, people and eye share one row, nav below. */}
+        <div className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 px-4 py-3 md:grid-cols-[minmax(0,1fr)_auto_auto] md:gap-x-3 md:gap-y-1 md:pb-1 md:pt-2">
+          <div className="flex min-w-0 items-center gap-2"><Link to="/" className="inline-flex min-h-11 shrink-0 items-center text-lg font-bold text-emerald-300">Finance Quest</Link><SyncChip /></div>
+          <button aria-label={hidden ? "Show balances" : "Hide balances"} aria-pressed={hidden} onClick={() => setBalancesHidden(!hidden)} className="grid min-h-11 min-w-11 place-items-center rounded-lg text-slate-300 hover:bg-slate-800 md:col-start-3 md:row-start-1"><Icon name={hidden ? "eye-off" : "eye"} /></button>
           <nav
             aria-label="Main navigation"
-            className="hidden flex-wrap gap-1 md:flex"
+            className="-ml-3 hidden flex-wrap gap-0.5 md:col-span-full md:row-start-2 md:flex"
           >
             {NAV.map((n) => (
               <NavLink
@@ -101,14 +102,14 @@ export default function App() {
                 to={n.to}
                 end={n.to === "/"}
                 className={({ isActive }) =>
-                  `inline-flex min-h-11 items-center rounded-md px-3 text-sm ${isActive ? "bg-emerald-500/15 text-emerald-300" : "text-slate-300 hover:bg-slate-800"}`
+                  `inline-flex min-h-9 items-center rounded-md px-3 text-sm ${isActive ? "bg-emerald-500/15 text-emerald-300" : "text-slate-300 hover:bg-slate-800"}`
                 }
               >
                 {n.label}
               </NavLink>
             ))}
           </nav>
-          <div className="header-people"><PersonTabs /></div>
+          <div className="header-people col-span-2 md:col-span-1 md:col-start-2 md:row-start-1"><PersonTabs /></div>
         </div>
       </header>
       <PersonPicker />

@@ -113,7 +113,7 @@ export function PersonTabs() {
       key={key}
       aria-pressed={active}
       onClick={onClick}
-      className={`flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1 rounded-full border px-1 py-2 text-xs font-medium sm:flex-none sm:px-4 sm:text-sm ${
+      className={`flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1 rounded-full border px-1 py-2 text-xs font-medium sm:flex-none sm:px-4 sm:text-sm md:min-h-9 md:py-1 md:px-3 ${
         active ? "border-slate-100 bg-slate-100 text-slate-900" : "border-slate-700 text-slate-300 hover:bg-slate-800"
       }`}
     >
