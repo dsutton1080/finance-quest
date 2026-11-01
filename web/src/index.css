@@ -135,3 +135,15 @@ textarea:focus-visible { outline: 2px solid #6ee7b7; outline-offset: 2px; }
 }
 /* Recharts measures labels offscreen; keep its aria-hidden helper invisible too. */
 #recharts_measurement_span { visibility: hidden; }
+
+@media (max-width: 1023px) {
+  .dash-grid [data-card="hero"] { order: 1; }
+  .dash-grid [data-card="safe"] { order: 2; }
+  .dash-grid [data-card="month"] { order: 3; }
+  .dash-grid [data-card="upcoming"] { order: 4; }
+  .dash-grid [data-card="budgets"] { order: 5; }
+  .dash-grid [data-card="health"] { order: 6; }
+  .dash-grid [data-card="recent"] { order: 7; }
+  .dash-grid [data-card="accounts"] { order: 8; }
+  .dash-grid [data-card="goals"] { order: 9; }
+}

@@ -26,7 +26,7 @@ test('dashboard health card links to cleanup', async ({page, axe}) => {
   await expect(card.locator('p').first()).toContainText(/\d+/);
   await page.screenshot({path:`/tmp/fq-phase4b/dashboard-${test.info().project.name}.png`});
   await axe.check(page);
-  await card.getByRole('link', {name:/Clean up/}).click();
+  await card.getByRole('link', {name:/Review/}).click();
   await expect(page).toHaveURL(/\/cleanup\?month=/);
 });
 

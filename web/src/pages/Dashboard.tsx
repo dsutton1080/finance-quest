@@ -27,6 +27,12 @@ import TransactionRow from "../components/TransactionRow";
 import { PullToRefreshIndicator, usePullToRefresh } from "../lib/usePullToRefresh";
 import { paceNote, paceTone } from "../lib/budgetPace";
 
+const healthLabels: Record<string, string> = {
+  uncategorized: "uncategorized transactions", other_inflow: "other income to check",
+  external_transfer_out: "outgoing transfers to check", peer_payment: "peer payments to check",
+  unmatched_transfer: "transfers we couldn't match", split_merchant: "merchants with mixed categories",
+  large_unreviewed: "large transactions to review",
+};
 const names: Record<DashboardSection, string> = {
   hero: "Net worth",
   month: "This month",
@@ -232,15 +238,11 @@ function DashboardScope() {
       <PullToRefreshIndicator {...pull} />
       <div className={`pull-content ${pull.pulling ? "is-pulling" : ""} ${pull.settling ? "is-settling" : ""}`} style={{ "--pull-distance": `${pull.distance}px` } as CSSProperties}>
       {syncError && <ErrorNote message={syncError} />}
-    <div className="dash-grid grid items-start gap-2 lg:grid-cols-2">
+    <div className="dash-grid flex flex-col gap-2 lg:grid lg:items-start lg:grid-cols-2">
+      <div className="contents lg:flex lg:flex-col lg:gap-2">
       {card("hero", (d) => (
         <><Hero data={d} />{result.sections.accounts ? <BalanceFreshness accounts={result.sections.accounts.accounts} /> : <p className="py-1 text-[11px] text-slate-400">Balance update time unavailable</p>}</>
       ))}
-      {health && health.txn_count > 0 && <section className="dash-card" aria-label="Data health"><h2 className="text-sm font-semibold">Data health</h2><p className="mt-2 text-3xl font-semibold">{health.score} <span className="text-sm text-slate-400">{health.score >= health.previous_month_score ? "↑" : "↓"} {Math.abs(health.score - health.previous_month_score)}</span></p><p className="my-2 text-sm text-slate-300">{Object.entries(health.issues).sort((a,b) => b[1].abs-a[1].abs).slice(0,1).map(([reason, issue]) => `${fmtUsd(issue.abs)} in ${reason.replaceAll("_", " ")} · `)}{health.reviewed.pct_by_amount}% reviewed</p><Link className="inline-flex min-h-11 items-center rounded-lg bg-emerald-700 px-4 text-sm" to={`/cleanup?month=${month}`}>Clean up {new Date(`${month}-01T12:00:00`).toLocaleDateString("en-US", {month:"long"})}</Link></section>}
-      <section className="dash-card" aria-label="Safe to spend">
-        <div className="flex min-h-11 items-center justify-between"><h2 className="text-sm font-semibold">Safe to spend</h2><span className="text-xs text-slate-400">{safe ? `Until ${new Date(`${safe.through}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}` : "Until payday"}</span></div>
-        {safe ? <details><summary className="flex min-h-11 cursor-pointer list-none flex-col justify-center py-1"><p className={`text-3xl font-semibold tabular-nums ${safe.safe_to_spend < 0 ? "text-amber-300" : "text-emerald-300"}`}>{fmtUsd(safe.safe_to_spend)}</p><p className="mt-1 text-xs text-slate-400">{safe.days === 1 ? (safe.fallback ? "Month ends tomorrow" : "Payday is tomorrow") : `${fmtUsd(safe.per_day)}/day for ${safe.days} days`}{safe.fallback && safe.days !== 1 ? " · no payday detected" : ""}</p>{!safe.has_checking_account && <p className="mt-1 text-xs text-amber-200">No checking account in this scope; savings isn’t included.</p>}{safe.safe_to_spend < 0 && <p className="mt-1 text-xs text-amber-200">Bills and remaining budgets exceed spending cash.</p>}</summary><div className="mt-3 border-t border-slate-800 pt-2 text-xs text-slate-400">Cash {fmtUsd(safe.cash)} − bills {fmtUsd(safe.bills_total)} − budget left {fmtUsd(safe.budget_remaining)}{safe.upcoming_bills.map((b) => <p key={`${b.merchant_name}:${b.next_due_date}`} className="mt-1">{b.merchant_name} · {b.next_due_date} · {fmtUsd(b.amount)}</p>)}</div></details> : <p className="py-2 text-sm text-slate-400">Calculating your runway…</p>}
-      </section>
       {card(
         "month",
         (d) => (
@@ -255,6 +257,33 @@ function DashboardScope() {
         ),
         <More to="/recurring" />,
       )}
+      {card(
+        "recent",
+        (d) =>
+          d.transactions.length ? (
+            <ul className="divide-y divide-slate-800">
+              {d.transactions.map((t) => (
+                <li key={t.transaction_id}>
+                  <RecentRow transaction={t} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="dash-empty">No transactions yet.</p>
+          ),
+        <More to="/transactions" />,
+      )}
+      </div>
+      <div className="contents lg:flex lg:flex-col lg:gap-2">
+      <section className="dash-card" data-card="safe" aria-label="Safe to spend">
+        <div className="flex min-h-11 items-center justify-between"><h2 className="text-sm font-semibold">Safe to spend</h2><span className="text-xs text-slate-400">{safe ? `Until ${new Date(`${safe.through}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}` : "Until payday"}</span></div>
+        {safe ? <details><summary className="flex min-h-11 cursor-pointer list-none flex-col justify-center py-1"><p className={`text-3xl font-semibold tabular-nums ${safe.safe_to_spend < 0 ? "text-amber-300" : "text-emerald-300"}`}>{fmtUsd(safe.safe_to_spend)}</p><p className="mt-1 text-xs text-slate-400">{safe.days === 1 ? (safe.fallback ? "Month ends tomorrow" : "Payday is tomorrow") : `${fmtUsd(safe.per_day)}/day for ${safe.days} days`}{safe.fallback && safe.days !== 1 ? " · no payday detected" : ""}</p>{!safe.has_checking_account && <p className="mt-1 text-xs text-amber-200">No checking account in this scope; savings isn’t included.</p>}{safe.safe_to_spend < 0 && <p className="mt-1 text-xs text-amber-200">Bills and remaining budgets exceed spending cash.</p>}</summary><div className="mt-3 border-t border-slate-800 pt-2 text-xs text-slate-400">Cash {fmtUsd(safe.cash)} − bills {fmtUsd(safe.bills_total)} − budget left {fmtUsd(safe.budget_remaining)}{safe.upcoming_bills.map((b) => <p key={`${b.merchant_name}:${b.next_due_date}`} className="mt-1">{b.merchant_name} · {b.next_due_date} · {fmtUsd(b.amount)}</p>)}</div></details> : <p className="py-2 text-sm text-slate-400">Calculating your runway…</p>}
+      </section>
+      {health && health.txn_count > 0 && <section className="dash-card" data-card="health" aria-label="Data health">
+        <div className="flex min-h-11 items-center justify-between gap-2"><h2 className="text-sm font-semibold">Data health</h2><More to={`/cleanup?month=${month}`}>Review →</More></div>
+        <p className="text-2xl font-semibold">{health.score} <span className="text-sm font-normal text-slate-400">{health.score === health.previous_month_score ? "same as" : `${health.score > health.previous_month_score ? "up" : "down"} ${Math.abs(health.score - health.previous_month_score)} from`} {new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 2, 1).toLocaleDateString("en-US", {month:"short"})}</span></p>
+        <p className="mt-2 text-xs text-slate-400">{(() => { const issue = Object.entries(health.issues).sort((a,b) => b[1].abs-a[1].abs)[0]; return issue ? `${fmtUsd(issue[1].abs)} in ${healthLabels[issue[0]] ?? "other flagged transactions"}` : "Nothing flagged"; })()} · {health.reviewed.pct_by_amount}% reviewed</p>
+      </section>}
       {result.errors.budgets || !budgetData || busy.budgets ? (
         card("budgets", () => null)
       ) : attention!.length ? (
@@ -290,22 +319,6 @@ function DashboardScope() {
           Set a monthly budget →
         </Link>
       ) : null}
-      {card(
-        "recent",
-        (d) =>
-          d.transactions.length ? (
-            <ul className="divide-y divide-slate-800">
-              {d.transactions.map((t) => (
-                <li key={t.transaction_id}>
-                  <RecentRow transaction={t} />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="dash-empty">No transactions yet.</p>
-          ),
-        <More to="/transactions" />,
-      )}
       {card("accounts", (d) => (
         <Accounts
           accounts={d.accounts}
@@ -353,8 +366,9 @@ function DashboardScope() {
           Set a savings goal →
         </Link>
       )}
+      </div>
       {view === BUSINESS && (
-        <More to="/business">Business reports & tax export →</More>
+        <div className="order-last"><More to="/business">Business reports & tax export →</More></div>
       )}
     </div>
       </div>
