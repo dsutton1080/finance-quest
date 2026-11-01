@@ -53,6 +53,16 @@ export const monthLabel = (month: string) =>
     year: "numeric",
   });
 
+export const currentMonth = () => householdDay().slice(0, 7);
+
+/** Shift a YYYY-MM month by one calendar month. */
+export function previousMonth(month: string) {
+  const [year, calendarMonth] = month.split("-").map(Number);
+  return `${calendarMonth === 1 ? year - 1 : year}-${String(
+    calendarMonth === 1 ? 12 : calendarMonth - 1,
+  ).padStart(2, "0")}`;
+}
+
 /** "Sep 12–16, 2026", "Sep 28 – Oct 3, 2026", "Dec 30, 2026 – Jan 2, 2027". */
 export function dateRangeLabel(start: string, end: string) {
   const d = (s: string, o: Intl.DateTimeFormatOptions) =>

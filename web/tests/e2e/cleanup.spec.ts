@@ -1,12 +1,9 @@
-import { test, expect } from './helpers';
+import { cleanupMonth, latestDataMonth, monthName, test, expect } from './helpers';
 
 test('cleanup reviews and skips transactions', async ({page,request,axe}, info) => {
   const api = process.env.TB_API_URL!;
   const person = (await (await request.get(`${api}/people`)).json()).people[0].id;
-  const d = new Date(); if (info.project.name === 'mobile') d.setMonth(d.getMonth()-1);
-  const month = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-  const queue = (await (await request.get(`${api}/cleanup-queue?month=${month}&person=${person}&limit=200`)).json()).items;
-  test.skip(queue.length < 2, 'Need two unreviewed transactions');
+  const { month, items: queue } = await cleanupMonth(request, person, 2);
   try {
     await page.goto(`/cleanup?month=${month}`);
     await expect(page.getByRole('button',{name:'Looks right'})).toBeVisible();
@@ -19,24 +16,34 @@ test('cleanup reviews and skips transactions', async ({page,request,axe}, info) 
   } finally { await request.patch(`${api}/transactions/${queue[1].transaction_id}/reviewed`,{data:{reviewed:false}}); }
 });
 
-test('dashboard health card links to cleanup', async ({page, axe}) => {
+test('dashboard falls back to the latest month with data and links to cleanup', async ({page, request, axe}) => {
+  const api = process.env.TB_API_URL!;
+  const person = (await (await request.get(`${api}/people`)).json()).people[0].id;
+  const month = await latestDataMonth(request, person);
   await page.goto('/');
   const card = page.getByRole('region', {name:'Data health'});
   await expect(card).toBeVisible();
+  await expect(card.getByRole('heading')).toContainText(monthName(month));
   await expect(card.locator('p').first()).toContainText(/\d+/);
   await page.screenshot({path:`/tmp/fq-phase4b/dashboard-${test.info().project.name}.png`});
   await axe.check(page);
   await card.getByRole('link', {name:/Review/}).click();
-  await expect(page).toHaveURL(/\/cleanup\?month=/);
+  await expect(page).toHaveURL(new RegExp(`/cleanup\\?month=${month}`));
 });
 
-test('fix counts as marks the item reviewed', async ({page,request}, info) => {
+test('cleanup defaults to the latest month with data', async ({page, request}) => {
+  const api = process.env.TB_API_URL!;
+  const person = (await (await request.get(`${api}/people`)).json()).people[0].id;
+  const month = await latestDataMonth(request, person);
+  await page.goto('/cleanup');
+  await expect(page.getByRole('heading', { name: `Clean up ${monthName(month)}` })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/cleanup\\?month=${month}`));
+});
+
+test('fix counts as marks the item reviewed', async ({page,request}) => {
   const api=process.env.TB_API_URL!;
   const person=(await (await request.get(`${api}/people`)).json()).people[0].id;
-  const d=new Date(); if(info.project.name==='mobile') d.setMonth(d.getMonth()-1);
-  const month=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-  const item=(await (await request.get(`${api}/cleanup-queue?month=${month}&person=${person}`)).json()).items[0];
-  test.skip(!item, 'Need an unreviewed transaction');
+  const { month, items: [item] } = await cleanupMonth(request, person);
   const txns=(await (await request.get(`${api}/transactions?start=${item.date}&end=${item.date}&person=${person}`)).json()).transactions;
   const txn=txns.find((t:any)=>t.transaction_id===item.transaction_id);
   try {
@@ -68,8 +75,7 @@ test('suggests and creates a flow rule', async ({page,request,axe}, info) => {
     const suggestions=(await (await request.get(`${api}/rule-suggestions?person=${person}`)).json()).suggestions;
     const suggestion=suggestions.find((s:any)=>s.kind==='flow_rule' && s.merchant===(group[0].merchant_name || group[0].name) && s.value==='internal');
     expect(suggestion).toBeTruthy(); key=suggestion.key;
-    const d=new Date(); if(info.project.name==='mobile') d.setMonth(d.getMonth()-1);
-    const month=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+    const { month } = await cleanupMonth(request, person, 5);
     await page.goto(`/cleanup?month=${month}`);
     for(let i=0;i<5;i++) await page.getByRole('button',{name:'Skip'}).click();
     await expect(page.getByRole('heading',{name:'Make it a rule?'})).toBeVisible();
@@ -84,7 +90,7 @@ test('suggests and creates a flow rule', async ({page,request,axe}, info) => {
   }
 });
 
-test('skipped items can be reviewed again', async ({page}, info) => {
+test('skipped items can be reviewed again', async ({page, request}, info) => {
   await page.route('**/cleanup-queue?*', async route => {
     const response = await route.fetch();
     const body = await response.json();
@@ -92,8 +98,9 @@ test('skipped items can be reviewed again', async ({page}, info) => {
     await route.fulfill({response, json: body});
   });
   await page.route('**/rule-suggestions?*', route => route.fulfill({json:{suggestions:[]}}));
-  const d = new Date(); if (info.project.name === 'mobile') d.setMonth(d.getMonth()-1);
-  const month = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+  const api = process.env.TB_API_URL!;
+  const person = (await (await request.get(`${api}/people`)).json()).people[0].id;
+  const { month } = await cleanupMonth(request, person);
   await page.goto(`/cleanup?month=${month}`);
   await page.getByRole('button',{name:'Skip'}).click();
   await expect(page.getByRole('heading',{name:'All caught up — 1 skipped'})).toBeVisible();

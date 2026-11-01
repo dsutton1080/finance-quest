@@ -21,7 +21,7 @@ import {
   syncNow,
 } from "../lib/api";
 import { accountBalance, budgetColor, spendingComparison } from "../lib/dashboard";
-import { dueLabel } from "../lib/dates";
+import { currentMonth, dueLabel, monthLabel, previousMonth } from "../lib/dates";
 import { Owner, usePeople } from "../lib/people";
 import TransactionRow from "../components/TransactionRow";
 import { PullToRefreshIndicator, usePullToRefresh } from "../lib/usePullToRefresh";
@@ -136,8 +136,27 @@ function DashboardScope() {
   const [reloadRevision, setReloadRevision] = useState(0);
   const [syncError, setSyncError] = useState("");
   const [health, setHealth] = useState<Health | null>(null);
-  const month = new Date().toLocaleDateString("en-CA", {year:"numeric", month:"2-digit"});
-  useEffect(() => { getHealth(month, view).then(setHealth).catch(() => setHealth(null)); }, [month, view, reloadRevision]);
+  const month = currentMonth();
+  const [healthMonth, setHealthMonth] = useState(month);
+  useEffect(() => {
+    let active = true;
+    void getHealth(month, view)
+      .then(async (currentHealth) => {
+        if (currentHealth.txn_count > 0) return [currentHealth, month] as const;
+        const fallbackMonth = previousMonth(month);
+        return [await getHealth(fallbackMonth, view), fallbackMonth] as const;
+      })
+      .then(([nextHealth, nextMonth]) => {
+        if (active) {
+          setHealth(nextHealth);
+          setHealthMonth(nextMonth);
+        }
+      })
+      .catch(() => {
+        if (active) setHealth(null);
+      });
+    return () => { active = false; };
+  }, [month, view, reloadRevision]);
   const [safe, setSafe] = useState<Awaited<ReturnType<typeof getSafeToSpend>> | null>(null);
   const live = useRef(true);
   const generations = useRef<Partial<Record<DashboardSection, number>>>({});
@@ -281,8 +300,8 @@ function DashboardScope() {
         {safe ? <details><summary className="flex min-h-11 cursor-pointer list-none flex-col justify-center py-1"><p className={`text-3xl font-semibold tabular-nums ${safe.safe_to_spend < 0 ? "text-amber-300" : "text-emerald-300"}`}>{fmtUsd(safe.safe_to_spend)}</p><p className="mt-1 text-xs text-slate-400">{safe.days === 1 ? (safe.fallback ? "Month ends tomorrow" : "Payday is tomorrow") : `${fmtUsd(safe.per_day)}/day for ${safe.days} days`}{safe.fallback && safe.days !== 1 ? " · no payday detected" : ""}</p>{!safe.has_checking_account && <p className="mt-1 text-xs text-amber-200">No checking account in this scope; savings isn’t included.</p>}{safe.safe_to_spend < 0 && <p className="mt-1 text-xs text-amber-200">Bills and remaining budgets exceed spending cash.</p>}</summary><div className="mt-3 border-t border-slate-800 pt-2 text-xs text-slate-400">Cash {fmtUsd(safe.cash)} − bills {fmtUsd(safe.bills_total)} − budget left {fmtUsd(safe.budget_remaining)}{safe.upcoming_bills.map((b) => <p key={`${b.merchant_name}:${b.next_due_date}`} className="mt-1">{b.merchant_name} · {b.next_due_date} · {fmtUsd(b.amount)}</p>)}</div></details> : <p className="py-2 text-sm text-slate-400">Calculating your runway…</p>}
       </section>
       {health && health.txn_count > 0 && <section className="dash-card" data-card="health" aria-label="Data health">
-        <div className="flex min-h-11 items-center justify-between gap-2"><h2 className="text-sm font-semibold">Data health</h2><More to={`/cleanup?month=${month}`}>Review →</More></div>
-        <p className="text-2xl font-semibold">{health.score} <span className="text-sm font-normal text-slate-400">{health.score === health.previous_month_score ? "same as" : `${health.score > health.previous_month_score ? "up" : "down"} ${Math.abs(health.score - health.previous_month_score)} from`} {new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 2, 1).toLocaleDateString("en-US", {month:"short"})}</span></p>
+        <div className="flex min-h-11 items-center justify-between gap-2"><h2 className="text-sm font-semibold">Data health · {monthLabel(healthMonth)}</h2><More to={`/cleanup?month=${healthMonth}`}>Review →</More></div>
+        <p className="text-2xl font-semibold">{health.score} <span className="text-sm font-normal text-slate-400">{health.score === health.previous_month_score ? "same as" : `${health.score > health.previous_month_score ? "up" : "down"} ${Math.abs(health.score - health.previous_month_score)} from`} {new Date(`${previousMonth(healthMonth)}-01T12:00:00`).toLocaleDateString("en-US", {month:"short"})}</span></p>
         <p className="mt-2 text-xs text-slate-400">{(() => { const issue = Object.entries(health.issues).sort((a,b) => b[1].abs-a[1].abs)[0]; return issue ? `${fmtUsd(issue[1].abs)} in ${healthLabels[issue[0]] ?? "other flagged transactions"}` : "Nothing flagged"; })()} · {health.reviewed.pct_by_amount}% reviewed</p>
       </section>}
       {result.errors.budgets || !budgetData || busy.budgets ? (

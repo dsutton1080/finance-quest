@@ -6,14 +6,15 @@ import TransactionDetail from '../components/TransactionDetail';
 import RuleEditor from '../components/RuleEditor';
 import { ruleDraft, RuleDraft, undoChange } from '../lib/api';
 import { displayName } from '../lib/display';
+import { currentMonth, previousMonth } from '../lib/dates';
 
 const reasons: Record<string,string> = {rule_flagged: "Flagged by your rules",other_inflow:"Money came in but we couldn't tell if it's income or a transfer", unmatched_transfer:'Looks like a transfer but no matching account movement', external_transfer_out:"Money left to an account we don't track", peer_payment:'Payment to a person — what was it for?', uncategorized:'This transaction needs a category', large_unreviewed:'Large purchase not yet reviewed'};
-const currentMonth = () => new Date().toLocaleDateString('en-CA', {year:'numeric',month:'2-digit'});
 export default function Cleanup() {
   const {view} = usePeople();
   const [params,setParams] = useSearchParams();
   const requested = params.get('month') || '';
-  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(requested) ? requested : currentMonth();
+  const hasRequestedMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(requested);
+  const month = hasRequestedMonth ? requested : currentMonth();
   const monthName = new Date(`${month}-01T12:00:00`).toLocaleDateString('en-US',{month:'long',year:'numeric'});
   const [items,setItems] = useState<CleanupItem[] | null>(null), [index,setIndex] = useState(0), [health,setHealth] = useState<Health | null>(null);
   const [suggestions,setSuggestions] = useState<RuleSuggestion[]>([]), [showRules,setShowRules] = useState(false), [detail,setDetail] = useState<Transaction | null>(null), [categories,setCategories] = useState<Category[]>([]), [error,setError] = useState(''), [busy,setBusy] = useState(false);
@@ -22,7 +23,7 @@ export default function Cleanup() {
   const [skipped,setSkipped] = useState<CleanupItem[]>([]);
   const [cardTransaction,setCardTransaction] = useState<Transaction | null>(null);
   const touch = useRef<number | null>(null);
-  useEffect(() => { let active=true; setItems(null); setIndex(0); setSkipped([]); setShowRules(false); setError(''); Promise.all([getCleanup(month,view),getHealth(month,view),getCategories(view)]).then(([q,h,c]) => {if(active){setItems(q.items);setHealth(h);setCategories(c.categories);}}).catch(e => {if(active)setError(e.message)}); return () => {active=false}; },[month,view]);
+  useEffect(() => { let active=true; setItems(null); setIndex(0); setSkipped([]); setShowRules(false); setError(''); void (async () => { try { const [q,h,c] = await Promise.all([getCleanup(month,view),getHealth(month,view),getCategories(view)]); if (!active) return; if (!hasRequestedMonth && h.txn_count === 0) { const fallbackMonth = previousMonth(month); const fallback = await getHealth(fallbackMonth,view); if (!active) return; if (fallback.txn_count > 0) { setParams({month:fallbackMonth},{replace:true}); return; } } setItems(q.items); setHealth(h); setCategories(c.categories); } catch(e) { if(active)setError(e instanceof Error ? e.message : String(e)); } })(); return () => {active=false}; },[month,view,hasRequestedMonth,setParams]);
   const item = items?.[index];
   useEffect(() => {
     let active = true;
