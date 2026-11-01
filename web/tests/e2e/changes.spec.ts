@@ -41,7 +41,7 @@ test('recategorize in transaction detail and undo', async ({ page, request }) =>
   expect(txn).toBeTruthy();
   const patch = (category: string | null) => request.patch(`${api}/transactions/${id}/category`, { data: { category, apply_to_merchant: false } });
   try {
-    if (await row.evaluate(el => el.tagName === 'BUTTON')) await row.click(); else await row.locator('td').nth(1).getByRole('button').click();
+    if (await row.evaluate(el => el.tagName === 'BUTTON')) await row.click(); else await row.locator('td').nth(0).getByRole('button').click();
     const dialog = page.getByRole('dialog');
     const select = dialog.getByLabel('Transaction category');
     const options = await select.locator('option').evaluateAll((els: HTMLOptionElement[]) => els.map(e => e.value));

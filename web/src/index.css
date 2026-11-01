@@ -64,8 +64,8 @@ section { min-width: 0; }
 
 .txn-sheet { top: auto; max-height: min(90dvh, calc(var(--sheet-viewport-height, 100dvh) - env(safe-area-inset-bottom, 0px))); overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
 .txn-details dt { color: #a8b5c8; }
-@media (min-width: 640px) { .txn-sheet { top: 0; } }
-@media (max-width: 639px) {
+@media (min-width: 768px) { .txn-sheet { top: 0; } }
+@media (max-width: 767px) {
   .page-main:has(.txn-page) { padding-top: 0; }
   .txn-page { margin-inline: -1rem; }
   .txn-page .txn-list { margin-top: 0; border: 0; border-radius: 0; padding: 0; background: transparent; }

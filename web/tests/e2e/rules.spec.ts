@@ -21,7 +21,7 @@ test('create, delete and undo a rule', async ({ page, request, axe }, testInfo) 
     const id = await row.getAttribute('data-transaction-id');
     const txn = all.find((t: any) => t.transaction_id === id);
     if (await row.evaluate(el => el.tagName === 'BUTTON')) await row.click();
-    else await row.locator('td').nth(1).getByRole('button').click();
+    else await row.locator('td').nth(0).getByRole('button').click();
     await page.getByRole('button', { name: 'Make a rule', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText(/Applies to [1-9]\d* past transaction/)).toBeVisible();
@@ -37,7 +37,7 @@ test('create, delete and undo a rule', async ({ page, request, axe }, testInfo) 
     const updated = (await (await request.get(`${api}/transactions?limit=100`)).json()).transactions.find((t: any) => t.transaction_id === id);
     created.push(updated.category_rule_id);
     if (await row.evaluate(el => el.tagName === 'BUTTON')) await row.click();
-    else await row.locator('td').nth(1).getByRole('button').click();
+    else await row.locator('td').nth(0).getByRole('button').click();
     await expect(page.getByRole('button', { name: /Set by rule:/ }).first()).toBeVisible();
     await page.goto('/settings?section=rules');
     const rule = page.getByRole('button').filter({ hasText: 'Matches' }).filter({ hasText: name }).first();

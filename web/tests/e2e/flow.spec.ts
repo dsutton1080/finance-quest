@@ -15,7 +15,7 @@ test('counts as changes, undo, and merchant rules', async ({ page, request, axe 
     await page.goto('/transactions');
     const row = page.locator(`[data-transaction-id="${id}"]:visible`).first();
     await expect(row).toBeVisible();
-    if (await row.evaluate(el => el.tagName === 'BUTTON')) await row.click(); else await row.locator('td').nth(1).getByRole('button').click();
+    if (await row.evaluate(el => el.tagName === 'BUTTON')) await row.click(); else await row.locator('td').nth(0).getByRole('button').click();
     const dialog = page.getByRole('dialog');
     const select = dialog.getByLabel('Counts as', { exact: true });
     await expect(select.locator('option[value="income"]')).toHaveCount(0);
@@ -33,7 +33,7 @@ test('counts as changes, undo, and merchant rules', async ({ page, request, axe 
     await expect.poll(async () => (await (await request.get(`${api}/transactions?limit=100`)).json()).transactions.find((t: any) => t.transaction_id === id)?.flow_override).toBeNull();
     await page.goto('/transactions');
     const row2 = page.locator(`[data-transaction-id="${id}"]:visible`).first();
-    if (await row2.evaluate(el => el.tagName === 'BUTTON')) await row2.click(); else await row2.locator('td').nth(1).getByRole('button').click();
+    if (await row2.evaluate(el => el.tagName === 'BUTTON')) await row2.click(); else await row2.locator('td').nth(0).getByRole('button').click();
     await page.getByRole('dialog').getByLabel('Counts as', { exact: true }).selectOption(choice);
     await page.getByRole('dialog').getByRole('checkbox', { name: /Apply to all/ }).check();
     await page.getByRole('dialog').getByRole('button', { name: 'Save counts as' }).click();

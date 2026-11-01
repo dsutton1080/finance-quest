@@ -18,16 +18,20 @@ const palette = [
 ];
 function tint(t: Transaction) {
   if (t.flow === "income") return "#4ade80";
-  if (t.flow !== "spending") return "#94a3b8";
+  if (isExcludedFromTotals(t)) return "#94a3b8";
   let h = 0;
   for (const c of t.effective_category) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return palette[h % palette.length];
 }
+export const isSpendingFlow = (flow: Transaction["flow"]) =>
+  flow === "spending" || flow === "card_payment_unlinked";
+export const isExcludedFromTotals = (t: Transaction) =>
+  t.flow !== "income" && !isSpendingFlow(t.flow);
 function Amount({ t }: { t: Transaction }) {
   useBalanceVisibility();
   return (
     <span
-      className={`whitespace-nowrap font-semibold tabular-nums ${t.flow === "income" ? "text-emerald-300" : t.flow !== "spending" ? "text-slate-400" : ""}`}
+      className={`whitespace-nowrap font-semibold tabular-nums ${t.flow === "income" ? "text-emerald-300" : isExcludedFromTotals(t) ? "text-slate-500" : ""}`}
     >
       {t.amount < 0 ? "+" : ""}
       {fmtUsd(Math.abs(t.amount))}
@@ -80,6 +84,7 @@ export default function TransactionRow({
     const touch = e.changedTouches[0], dx = touch.clientX - state.x, dy = touch.clientY - state.y;
     if (state.active && shouldOpenSwipe(dx, dy)) reveal();
   };
+  const excluded = isExcludedFromTotals(t);
   return (
     <div className="txn-swipe relative overflow-hidden">
       {onRecategorized && <button aria-hidden={!open} tabIndex={open ? 0 : -1} onClick={() => setEditing(true)} className={`txn-category-action absolute right-0 top-0 z-0 flex h-full w-[88px] items-center justify-center bg-emerald-700 text-sm font-medium ${open ? "is-open opacity-100" : "pointer-events-none opacity-0"}`}>Category</button>}
@@ -109,8 +114,15 @@ export default function TransactionRow({
         )}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="relative block truncate text-sm font-medium">
-          {displayName(t.display_name || t.merchant_name || t.name)}
+        <span className={`relative flex min-w-0 items-center gap-1 text-sm font-medium ${excluded ? "text-slate-500" : ""}`}>
+          {excluded && <span aria-hidden="true" className="shrink-0">⇄</span>}
+          {excluded && <span className="sr-only">transfer</span>}
+          <span className="truncate">{displayName(t.display_name || t.merchant_name || t.name)}</span>
+          {Boolean(t.pending) && (
+            <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-200">
+              Pending
+            </span>
+          )}
           {together && (
             <span className="sr-only"> · {person(t.person_id)?.name}</span>
           )}
@@ -124,9 +136,9 @@ export default function TransactionRow({
             {displayName(t.account_name.replace(/\b(CLASSIC|COMPLETE|TOTAL)\s+/gi, ""))}
           </span>
           {t.mask && <span className="shrink-0">····{t.mask}</span>}
-          {Boolean(t.effective_business) !== Boolean(t.is_business) && (
-            <span className="shrink-0 text-xs text-sky-300">
-              {t.effective_business ? "Business" : "Personal"}
+          {t.effective_business && (
+            <span className="shrink-0 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-xs font-medium text-sky-300">
+              Business
             </span>
           )}
         </span>
@@ -142,11 +154,6 @@ export default function TransactionRow({
                     month: "short",
                     day: "numeric",
                   })}
-            </span>
-          )}
-          {Boolean(t.pending) && (
-            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-200">
-              Pending
             </span>
           )}
         </span>

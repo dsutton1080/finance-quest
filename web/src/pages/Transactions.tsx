@@ -1,11 +1,11 @@
 import { undoChange } from "../lib/api";
 import { displayName } from "../lib/display";
 import { useBalanceVisibility } from "../lib/useBalanceVisibility";
-import TransactionRow, { Amount } from "../components/TransactionRow";
+import TransactionRow, { Amount, isExcludedFromTotals } from "../components/TransactionRow";
 import { householdDay, dayLabel } from "../lib/dates";
 import { EmptyState, usePageError } from "../components/PageState";
 import { useSearchParams } from "react-router-dom";
-import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CSSProperties, Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BUSINESS,
   FLOW_LABELS,
@@ -21,7 +21,6 @@ import {
   syncNow,
 } from "../lib/api";
 import { Spinner } from "../components/Card";
-import BusinessPicker from "../components/BusinessPicker";
 import CategoryPicker from "../components/CategoryPicker";
 import TransactionDetail from "../components/TransactionDetail";
 import Sheet from "../components/Sheet";
@@ -46,8 +45,7 @@ export default function Transactions() {
     [categories, setCategories] = useState<Category[]>([]);
   const [ruleBatch, setRuleBatch] = useState("");
   const [detail, setDetail] = useState<Transaction | null>(null),
-    [editing, setEditing] = useState<Transaction | null>(null),
-    [businessEditing, setBusinessEditing] = useState<Transaction | null>(null);
+    [editing, setEditing] = useState<Transaction | null>(null);
   const [search, setSearch] = useState(params.get("search") ?? ""),
     [accountId, setAccountId] = useState(""),
     [category, setCategory] = useState(params.get("category") ?? "");
@@ -66,10 +64,10 @@ export default function Transactions() {
     [revision, setRevision] = useState(0),
     [page, setPage] = useState(0);
   const [mobile, setMobile] = useState(
-    () => window.matchMedia("(max-width: 639px)").matches,
+    () => window.matchMedia("(max-width: 767px)").matches,
   );
   useEffect(() => {
-    const q = window.matchMedia("(max-width: 639px)");
+    const q = window.matchMedia("(max-width: 767px)");
     const change = () => {
       setMobile(q.matches);
       setPage(0);
@@ -90,7 +88,6 @@ export default function Transactions() {
     setPage(0);
     setDetail(null);
     setEditing(null);
-    setBusinessEditing(null);
     const g = liveGuard();
     getAccounts(view)
       .then(g.ok((r) => setAccounts(r.accounts)))
@@ -249,7 +246,24 @@ export default function Transactions() {
   ].filter(Boolean).length;
   const field =
     "w-full min-w-0 rounded-lg border border-slate-700 bg-slate-800 px-2 text-base sm:text-sm";
+  const desktopField =
+    "min-w-0 rounded-lg border border-slate-700 bg-slate-800 px-2 text-sm";
   const resetPage = () => setPage(0);
+  const clearFilters = () => {
+    setSearch("");
+    setAccountId("");
+    setCategory("");
+    setGroupedCategories("");
+    setFlows("");
+    setStart("");
+    setEnd("");
+    setMonth(false);
+    setPending(false);
+    setIncome(false);
+    setUncategorized(false);
+    setNeedsReview(false);
+    resetPage();
+  };
   const filters = (
     <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <label className="min-w-0 text-xs text-slate-400">
@@ -337,20 +351,7 @@ export default function Transactions() {
       )}
       <button
         className="rounded-lg bg-slate-800 px-3 text-sm"
-        onClick={() => {
-          setAccountId("");
-          setCategory("");
-          setGroupedCategories("");
-          setFlows("");
-          setStart("");
-          setEnd("");
-          setMonth(false);
-          setPending(false);
-          setIncome(false);
-          setUncategorized(false);
-          setNeedsReview(false);
-          resetPage();
-        }}
+        onClick={clearFilters}
       >
         Clear filters
       </button>
@@ -359,7 +360,6 @@ export default function Transactions() {
   const saved = () => {
     setDetail(null);
     setEditing(null);
-    setBusinessEditing(null);
     setPage(0);
     setRevision((n) => n + 1);
   };
@@ -393,7 +393,7 @@ export default function Transactions() {
         aria-label="Transaction search and filters"
         className="txn-tools rounded-xl border border-slate-800 bg-slate-900 p-4"
       >
-        <div className="flex gap-2">
+        <div className="flex gap-2 md:hidden">
           <input
             type="search"
             placeholder="Search merchant…"
@@ -409,14 +409,120 @@ export default function Transactions() {
             aria-haspopup="dialog"
             aria-expanded={showFilters}
             onClick={() => setShowFilters(true)}
-            className="shrink-0 rounded-lg bg-slate-800 px-3 text-sm sm:hidden"
+            className="shrink-0 rounded-lg bg-slate-800 px-3 text-sm"
           >
             Filters{activeFilters ? ` (${activeFilters})` : ""}
           </button>
         </div>
+        <div className="hidden items-end gap-2 md:flex">
+          <label className="min-w-0 flex-1 text-xs text-slate-400">
+            <span className="sr-only">Search merchant</span>
+            <input
+              type="search"
+              placeholder="Search merchant…"
+              aria-label="Search merchant"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                resetPage();
+              }}
+              className={`${desktopField} w-full`}
+            />
+          </label>
+          <label className="w-36 shrink-0 text-xs text-slate-400">
+            <span className="sr-only">Account</span>
+            <select
+              aria-label="Account"
+              value={accountId}
+              onChange={(e) => {
+                setAccountId(e.target.value);
+                resetPage();
+              }}
+              className={`${desktopField} w-full`}
+            >
+              <option value="">All accounts</option>
+              {accounts.map((a) => (
+                <option key={a.account_id} value={a.account_id}>
+                  {displayName(a.institution_name)} · {displayName(a.name)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="w-36 shrink-0 text-xs text-slate-400">
+            <span className="sr-only">Category</span>
+            <select
+              aria-label="Category"
+              value={category}
+              onChange={(e) => {
+                setCategory(e.target.value);
+                setGroupedCategories("");
+                resetPage();
+              }}
+              className={`${desktopField} w-full`}
+            >
+              <option value="">All categories</option>
+              {categories.map((c) => (
+                <option key={c.code} value={c.code}>{c.label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="w-32 shrink-0 text-xs text-slate-400">
+            <span className="sr-only">Counts as</span>
+            <select
+              aria-label="Counts as"
+              value={flows}
+              onChange={(e) => {
+                setFlows(e.target.value);
+                resetPage();
+              }}
+              className={`${desktopField} w-full`}
+            >
+              <option value="">All flows</option>
+              {Object.entries(FLOW_LABELS).map(([key, label]) => (
+                <option key={key} value={key}>{label}</option>
+              ))}
+            </select>
+          </label>
+          <div className="flex h-11 shrink-0 overflow-hidden rounded-lg border border-slate-700 bg-slate-800 text-xs">
+            <label className="min-w-0">
+              <span className="sr-only">From</span>
+              <input
+                type="date"
+                aria-label="From"
+                value={start}
+                onChange={(e) => {
+                  setStart(e.target.value);
+                  resetPage();
+                }}
+                className="h-full min-w-0 bg-transparent px-2 text-sm"
+              />
+            </label>
+            <label className="min-w-0 border-l border-slate-700">
+              <span className="sr-only">To</span>
+              <input
+                type="date"
+                aria-label="To"
+                value={end}
+                onChange={(e) => {
+                  setEnd(e.target.value);
+                  resetPage();
+                }}
+                className="h-full min-w-0 bg-transparent px-2 text-sm"
+              />
+            </label>
+          </div>
+          {activeFilters > 0 && (
+            <button
+              onClick={clearFilters}
+              className="min-h-8 shrink-0 text-xs text-emerald-300"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
         <div
           aria-label="Quick filters"
-          className="txn-quick mt-2 flex gap-2 overflow-x-auto pb-1"
+          className="txn-quick mt-2 flex gap-2 overflow-x-auto pb-1 md:flex-nowrap"
         >
           {(
             [
@@ -441,10 +547,10 @@ export default function Transactions() {
           ))}
           {savedFilters.map((f) => <button key={f.name} onClick={() => applyFilter(f.value)} className="min-h-11 shrink-0 rounded-full border border-slate-700 px-3 text-xs text-slate-300">{f.name}</button>)}
         </div>
-        <p aria-live="polite" className="mt-1 text-xs leading-5 text-slate-300">
-          {current
-            ? `${current.summary.count.toLocaleString()} transactions · ${fmtUsd(current.summary.spent)} spent · ${fmtUsd(current.summary.income)} in`
-            : "Loading transactions…"}
+        <p aria-live="polite" className="mt-1 text-sm leading-5 text-slate-300">
+          {current ? <>
+            {current.summary.count.toLocaleString()} transactions · <span className="font-semibold text-slate-100">{fmtUsd(current.summary.spent)} spent</span> · <span className="font-semibold text-emerald-300">{fmtUsd(current.summary.income)} in</span>
+          </> : "Loading transactions…"}
         </p>
         <p className="text-xs leading-4 text-slate-400">
           Settled totals · net of refunds · excludes transfers
@@ -452,7 +558,6 @@ export default function Transactions() {
             ? ` · ${current.summary.pending_count} pending`
             : ""}
         </p>
-        <div className="mt-3 hidden sm:block">{filters}</div>
       </section>
       <section
         aria-label="Transactions"
@@ -464,7 +569,7 @@ export default function Transactions() {
           <EmptyState>No matching transactions.</EmptyState>
         ) : (
           <>
-            <div className="sm:hidden">
+            <div className="md:hidden">
               {groups.map(([day, txns]) => (
                 <section key={day} aria-label={dayLabel(day)}>
                   <div className="txn-day sticky z-10 flex items-center justify-between gap-2 border-y border-slate-800 bg-slate-950 px-4 py-2 text-xs">
@@ -491,12 +596,11 @@ export default function Transactions() {
                 </section>
               ))}
             </div>
-            <div className="hidden overflow-x-auto sm:block">
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs text-slate-400">
-                    <th className="py-2">Date</th>
-                    <th>Merchant</th>
+                    <th className="py-2">Merchant</th>
                     <th>Account</th>
                     {together && <th>Owner</th>}
                     <th>Category</th>
@@ -504,23 +608,30 @@ export default function Transactions() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
-                  {current.transactions.map((t) => (
-                    <tr key={t.transaction_id} data-transaction-id={t.transaction_id}>
-                      <td className="whitespace-nowrap py-2 pr-2 text-slate-400">
-                        {t.date}
-                      </td>
-                      <td className="max-w-[16rem] truncate pr-2">
+                  {groups.map(([day, txns]) => (
+                    <Fragment key={day}>
+                      <tr className="bg-slate-950/70">
+                        <th colSpan={together ? 5 : 4} scope="rowgroup" className="px-2 py-2 text-left text-xs font-semibold">
+                          <span>{dayLabel(day)}</span>
+                          {Boolean(current.days[day]) && <span title="Net account movement; settled only" className="ml-3 font-normal text-slate-400 tabular-nums">
+                            {current.days[day] > 0 ? "+" : "−"}
+                            {fmtUsd(Math.abs(current.days[day]))} net
+                          </span>}
+                        </th>
+                      </tr>
+                      {txns.map((t) => {
+                        const excluded = isExcludedFromTotals(t);
+                        return <tr key={t.transaction_id} data-transaction-id={t.transaction_id} className="h-11">
+                      <td className={`max-w-[16rem] truncate pr-2 ${excluded ? "text-slate-500" : ""}`}>
                         <button
-                          className="max-w-full truncate text-left"
+                          className="flex max-w-full items-center gap-1 truncate text-left"
                           onClick={() => setDetail(t)}
                         >
-                          {displayName(t.merchant_name || t.name)}
+                          {excluded && <span aria-hidden="true" className="shrink-0">⇄</span>}
+                          {excluded && <span className="sr-only">transfer</span>}
+                          <span className="truncate">{displayName(t.merchant_name || t.name)}</span>
+                          {Boolean(t.pending) && <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-200">Pending</span>}
                         </button>
-                        {Boolean(t.pending) && (
-                          <span className="block text-xs text-amber-200">
-                            Pending
-                          </span>
-                        )}
                       </td>
                       <td className="text-slate-400">
                         {displayName(t.account_name)}
@@ -532,16 +643,11 @@ export default function Transactions() {
                         </td>
                       )}
                       <td>
-                        <button
-                          onClick={() => setBusinessEditing(t)}
-                          className="rounded-full bg-slate-800 px-2 text-xs"
-                        >
-                          {t.effective_business ? "Business" : "Personal"}
-                        </button>
+                        {t.effective_business && <span className="mr-1 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-xs font-medium text-sky-300">Business</span>}
                         <button
                           onClick={() => setEditing(t)}
                           title={`Category source: ${t.category_provenance}`}
-                          className="rounded-full px-2 text-xs text-slate-300"
+                          className="rounded-full px-2 text-xs text-slate-300 first:-ml-2"
                         >
                           {t.display_label}
                         </button>
@@ -549,7 +655,9 @@ export default function Transactions() {
                       <td className="text-right">
                         <Amount t={t} />
                       </td>
-                    </tr>
+                    </tr>;
+                      })}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
@@ -577,7 +685,7 @@ export default function Transactions() {
             )}
           </div>
         )}
-        <div className="mt-3 hidden justify-between text-sm sm:flex">
+        <div className="mt-3 hidden justify-between text-sm md:flex">
           <button
             disabled={page === 0 || !current}
             onClick={() => setPage((p) => p - 1)}
@@ -623,13 +731,6 @@ export default function Transactions() {
           txn={editing}
           categories={categories}
           onClose={() => setEditing(null)}
-          onSaved={saved}
-        />
-      )}
-      {businessEditing && (
-        <BusinessPicker
-          txn={businessEditing}
-          onClose={() => setBusinessEditing(null)}
           onSaved={saved}
         />
       )}
