@@ -27,6 +27,10 @@ from . import db
 logger = logging.getLogger("finance-quest.chat")
 
 MCP_DIR = Path(os.environ.get("FINANCE_MCP_DIR", Path(__file__).resolve().parents[2] / "mcp"))
+# Rule matching and health are imported directly by several endpoints, so the
+# shared package must be importable from startup, not only after chat loads it.
+if str(MCP_DIR) not in sys.path:
+    sys.path.insert(0, str(MCP_DIR))
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "http://localhost:9080/v1").rstrip("/")
 LLM_MODEL = os.environ.get("LLM_MODEL", "qwen3.8-27b")
 LLM_API_KEY = os.environ.get("LLM_API_KEY", "dummy")
