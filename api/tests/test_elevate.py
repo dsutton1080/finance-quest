@@ -115,6 +115,26 @@ async def test_recap_equals_flow_cashflow(client,seeded,scope,pid,books):
     assert sum(row['amount'] for row in r['top_merchants'])==r['totals']['spending']
 
 
+@pytest.mark.parametrize('scope',[ '', '&person=1', '&person=2', '&books=business' ])
+@pytest.mark.parametrize('month,days',[('2026-06',30),('2026-02',28),('2026-07',31)])
+async def test_recap_calendar_reconciles_and_covers_every_day(client, seeded, scope, month, days):
+    r = (await client.get('/recap?month=' + month + scope)).json()
+    assert len(r['daily']) == days
+    assert [row['date'] for row in r['daily']] == [
+        (date.fromisoformat(month + '-01') + timedelta(days=offset)).isoformat()
+        for offset in range(days)
+    ]
+    assert round(sum(row['spent'] for row in r['daily']), 2) == r['totals']['spending']
+    assert round(sum(row['total'] for row in r['weekdays']), 2) == r['totals']['spending']
+    assert [row['weekday'] for row in r['weekdays']] == list(range(7))
+    assert sum(row['days'] for row in r['weekdays']) == days
+    assert [row['days'] for row in r['weekdays']] == [
+        sum((date.fromisoformat(month + '-01') + timedelta(days=offset)).weekday() == (weekday - 1) % 7
+            for offset in range(days))
+        for weekday in range(7)
+    ]
+
+
 @pytest.mark.parametrize('month',['2026-13','x','2026-2','2026-00','0000-01'])
 async def test_recap_invalid_month(client,month):
     assert (await client.get('/recap?month='+month)).status_code==422

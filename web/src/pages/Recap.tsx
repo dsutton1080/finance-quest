@@ -8,6 +8,7 @@ import { Spinner } from "../components/Card";
 import { ErrorState } from "../components/PageState";
 import { GoalProgress } from "../components/GoalProgress";
 import { useReport } from "../lib/useReport";
+import SpendingCalendar from "../components/SpendingCalendar";
 
 function lastMonth() {
   const d = new Date();
@@ -84,6 +85,13 @@ export default function Recap() {
               note={r.top_categories[0]?.label ?? "No spending this month"}
             />
           </section>
+          <SpendingCalendar
+            daily={r.daily}
+            weekdays={r.weekdays}
+            month={r.month}
+            view={view}
+            business={business}
+          />
           <details className="flow-panel">
             <summary
               className={`flex min-h-11 cursor-pointer items-center text-xs ${r.coverage.partial || r.prior_coverage.partial ? "text-amber-200" : "text-slate-400"}`}

@@ -40,6 +40,41 @@ def month_recap(conn, cfg, month=None, person_id=None, books='personal', today=N
     current = [t for t in txns if start <= t['date'] <= end]
     previous = [t for t in txns if prev_first.isoformat() <= t['date'] <= prev_last.isoformat()]
 
+    # Keep this in integer cents just like money_flow: the calendar must add up
+    # to the recap's spending total even when source amounts are binary floats.
+    daily_cents = defaultdict(int)
+    daily_count = defaultdict(int)
+    daily_category_cents = defaultdict(lambda: defaultdict(int))
+    cents = lambda value: int(round(value * 100))
+    for txn in current:
+        if txn['flow'] not in SPENDING:
+            continue
+        day, amount = txn['date'], cents(txn['amount'])
+        daily_cents[day] += amount
+        daily_count[day] += 1
+        # Refunds net the day total, but cannot make a category its top spend.
+        if amount > 0:
+            daily_category_cents[day][txn['category']] += amount
+    daily = []
+    weekday_cents = [0] * 7
+    weekday_days = [0] * 7
+    day = first
+    while day <= last:
+        key = day.isoformat()
+        weekday = (day.weekday() + 1) % 7  # Python is Monday-first; API is Sunday-first.
+        spent = daily_cents[key]
+        categories = daily_category_cents[key]
+        top_category = max(categories, key=lambda category: (categories[category], category)) if categories and max(categories.values()) > 0 else None
+        daily.append({'date': key, 'spent': spent / 100, 'count': daily_count[key],
+                      'top_category': cfg.label(top_category) if top_category else None})
+        weekday_cents[weekday] += spent
+        weekday_days[weekday] += 1
+        day += timedelta(days=1)
+    weekdays = [{'weekday': weekday, 'total': weekday_cents[weekday] / 100,
+                 'avg': round(weekday_cents[weekday] / weekday_days[weekday] / 100, 2),
+                 'days': weekday_days[weekday]}
+                for weekday in range(7)]
+
     def ranked(field):
         a, b = defaultdict(float), defaultdict(float)
         labels = {}
@@ -87,6 +122,7 @@ def month_recap(conn, cfg, month=None, person_id=None, books='personal', today=N
     t, p = flow['totals'], prior_flow['totals']
     return {'month': month, 'start': start, 'end': end, 'books': books, 'person_id': person_id,
             'totals': t, 'prior_totals': p, 'deltas': {k: round(t[k]-p[k], 2) if t[k] is not None and p[k] is not None else None for k in t},
+            'daily': daily, 'weekdays': weekdays,
             'top_categories': ranked('category'), 'top_merchants': ranked('merchant'),
             'unusual_charges': unusual(txns, start, end), 'budgets': budget_rows,
             'goals': goals.status(conn, person_id, books, today=last, as_of=end),
