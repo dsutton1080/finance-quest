@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import threading
+import urllib.parse
 import urllib.request
 from datetime import date, timedelta
 
@@ -14,8 +15,18 @@ log = logging.getLogger(__name__)
 
 NTFY_URL = os.environ.get('NTFY_URL', 'http://localhost:8091').rstrip('/')
 APP_URL = os.environ.get('APP_URL', 'http://localhost:8440')
-# VAPID "sub" claim: Apple requires a mailto: or https: contact URL.
-VAPID_SUBJECT = os.environ.get('VAPID_SUBJECT') or (APP_URL if APP_URL.startswith('https://') else 'mailto:finance-quest@example.com')
+
+
+def vapid_subject(app_url, override=None):
+    """VAPID "sub" claim: an https URL or mailto:. py_vapid rejects URLs with a port, so use the bare host."""
+    if override:
+        return override
+    if app_url.startswith('https://'):
+        return 'https://' + urllib.parse.urlsplit(app_url).hostname
+    return 'mailto:finance-quest@example.com'
+
+
+VAPID_SUBJECT = vapid_subject(APP_URL, os.environ.get('VAPID_SUBJECT'))
 PUSH_TTL_S = 12 * 3600
 PUSH_BODY_MAX = 3000  # bytes; Web Push payloads are capped near 4 KB after encryption
 TYPES = ('connection', 'sync_failure', 'bills', 'unusual', 'budgets', 'recap')

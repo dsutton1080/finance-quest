@@ -220,3 +220,16 @@ def test_digest_push_failure_is_recorded_like_an_ntfy_failure(tmp_db):
     with db.connect(tmp_db) as c:
         assert c.execute("SELECT status FROM alert_deliveries WHERE person_id=1").fetchone()[0] == 'failed'
         assert not c.execute('SELECT 1 FROM sent_alerts WHERE person_id=1').fetchone()
+
+
+def test_vapid_subject_from_an_https_address_with_a_port_is_accepted_by_py_vapid(tmp_db, monkeypatch):
+    # Regression: py_vapid refused "https://host:8444" as the contact, so every real push failed.
+    from py_vapid import _check_sub
+    subject = alerts.vapid_subject('https://host.example.ts.net:8444')
+    assert subject == 'https://host.example.ts.net' and _check_sub(subject)
+    assert alerts.vapid_subject('http://localhost:8440').startswith('mailto:')
+    assert alerts.vapid_subject('https://x:1', 'mailto:me@example.com') == 'mailto:me@example.com'
+    monkeypatch.setattr(alerts, 'VAPID_SUBJECT', subject)
+    phone = Phone()
+    sub = {'endpoint': phone.endpoint, 'p256dh': phone.json['keys']['p256dh'], 'auth': phone.json['keys']['auth']}
+    assert alerts.push_send(tmp_db, sub, {'title': 't'}, FakeSession()) == 'ok'
