@@ -139,13 +139,19 @@ credentials `user_good` / `pass_good`.
 ## Cron (install after production link is verified)
 
 ```
-10 6,11,16,21 * * * curl -fsS -X POST http://localhost:8441/sync >> /home/user/logs/finance-quest/sync.log 2>&1; curl -fsS -X POST http://localhost:8441/alerts/run >> /home/user/logs/finance-quest/alerts.log 2>&1
+10 6,11,16,21 * * * curl -fsS -X POST http://localhost:8441/sync >> /home/user/logs/finance-quest/sync.log 2>&1; curl -fsS -X POST http://localhost:8441/alerts/purchases/run >> /home/user/logs/finance-quest/purchases.log 2>&1; curl -fsS -X POST http://localhost:8441/alerts/run >> /home/user/logs/finance-quest/alerts.log 2>&1
+10 0-5,7-10,12-15,17-20,22,23 * * * curl -fsS -X POST http://localhost:8441/sync >> /home/user/logs/finance-quest/sync.log 2>&1; curl -fsS -X POST http://localhost:8441/alerts/purchases/run >> /home/user/logs/finance-quest/purchases.log 2>&1
 20 1 * * * curl -fsS -X POST http://localhost:8441/snapshot >> /home/user/logs/finance-quest/snapshot.log 2>&1
 30 4 * * 0 find /home/user/logs/finance-quest/ -name "*.log" -mtime +30 -delete
 40 1 * * * /home/user/scripts/finance-quest-backup.sh >> /home/user/logs/finance-quest/backup.log 2>&1
 ```
 
-Replace the existing sync cron entry with the combined line above; do not install a second sync job. The semicolon runs alerts after sync finishes even if sync fails. No crontab is changed by the application.
+Sync runs hourly so purchase-sharing alerts go out soon after Plaid has the
+data; the daily digest still runs at the original four times. Plaid bills
+Transactions per Item per month, not per `/transactions/sync` call, and the
+production limit is 50 calls per minute per Item, so hourly syncing costs nothing
+extra. Plaid itself checks each bank only 1–4 times a day. Never add
+`/transactions/refresh` (billed per call). Replace any older sync entries with the two lines above; do not install a second sync job. The semicolon runs alerts after sync finishes even if sync fails. No crontab is changed by the application.
 
 The backup job keeps 14 nightly copies of `finance.db` in
 `~/backups/finance-quest-nightly/` (dir 700 — the DB holds Plaid tokens).
@@ -283,6 +289,26 @@ ntfy click URL and the VAPID contact unless `VAPID_SUBJECT` is set) and
 `FINANCE_TIMEZONE` (default `America/Chicago`, used for notification days and
 new planning reports). No auth is added to the trusted-LAN app or ntfy.
 Generated topics are random shared secrets; anyone with a topic can subscribe.
+
+**Purchase sharing (accountability).** In Settings → Notifications, each person
+can choose to share their own fast food and/or grocery purchases with their
+partner. The partner gets a notification with merchant and amount, for example
+"User 1 bought fast food · In-N-Out Burger: $18.47 on Nov 20". Several purchases
+found in one sync are combined into one notification. A purchase matches when Plaid's detailed category is
+`FOOD_AND_DRINK_FAST_FOOD` / `FOOD_AND_DRINK_GROCERIES`, or when its merchant or
+description contains a name from that person's "also count these merchants"
+list. A charge recategorized by hand away from Food & Drink doesn't count. Only
+the sharer's own visible accounts are checked, and refunds are ignored. Each
+purchase alerts once: a pending charge and the posted charge that replaces it
+count as one. Only purchases dated on or after the day sharing was turned on (or
+the partner changed) are sent, and purchases older than 7 days never are. If the
+partner has no phone or ntfy topic, purchases wait (up to 7 days) until they set
+one up. A failed send is retried on the next hourly run. Delivery follows the
+same phone-first, ntfy-fallback rules and is separate from the daily digest
+limit. Endpoints: `GET /alerts/purchase-sharing`,
+`PUT /alerts/purchase-sharing/{person}`
+(`{recipient_id, fast_food, groceries, extra_fast_food, extra_groceries}`) and
+`POST /alerts/purchases/run` (cron, after sync).
 
 `POST /alerts/run` makes no Plaid or model calls. It checks connection/login
 status, recorded sync failures, active/non-cancelled recurring bills due in the
