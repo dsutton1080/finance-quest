@@ -6,7 +6,10 @@ for (const flow of ['apply', 'dismiss', 'stale'] as const) {
   test(`proposal ${flow} survives history`, async ({ page, request, axe }, testInfo) => {
     const api = process.env.TB_API_URL!;
     const index = testInfo.project.name === 'mobile' ? 1 : 0;
-    const getTxns = async () => (await (await request.get(`${api}/transactions?limit=100&pending=false`)).json()).transactions.sort((a: any, b: any) => b.date.localeCompare(a.date) || b.transaction_id.localeCompare(a.transaction_id));
+    // Match the stub's order (Python: date, then transaction_id by code point, newest first).
+    // localeCompare ignores case, so ties on date could pick a different transaction than the stub.
+    const desc = (a: string, b: string) => (a < b ? 1 : a > b ? -1 : 0);
+    const getTxns = async () => (await (await request.get(`${api}/transactions?limit=100&pending=false`)).json()).transactions.sort((a: any, b: any) => desc(a.date, b.date) || desc(a.transaction_id, b.transaction_id));
     const txns = await getTxns();
     const txn = txns[index];
     const patch = (category: string | null) => request.patch(`${api}/transactions/${txn.transaction_id}/category`, { data: { category, apply_to_merchant: false } });

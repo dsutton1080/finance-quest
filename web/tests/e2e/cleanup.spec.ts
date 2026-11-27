@@ -37,7 +37,9 @@ test('cleanup defaults to the latest month with data', async ({page, request}) =
   const month = await latestDataMonth(request, person);
   await page.goto('/cleanup');
   await expect(page.getByRole('heading', { name: `Clean up ${monthName(month)}` })).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/cleanup\\?month=${month}`));
+  // The page only writes ?month= when it falls back from an empty current month.
+  const current = await page.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; });
+  await expect(page).toHaveURL(month === current ? /\/cleanup$/ : new RegExp(`/cleanup\\?month=${month}`));
 });
 
 test('fix counts as marks the item reviewed', async ({page,request}) => {
@@ -62,10 +64,11 @@ test('fix counts as marks the item reviewed', async ({page,request}) => {
 test('suggests and creates a flow rule', async ({page,request,axe}, info) => {
   const api=process.env.TB_API_URL!;
   const person=(await (await request.get(`${api}/people`)).json()).people[0].id;
+  // Suggestions only count settled transactions, so pending ones can't make a candidate.
   const all=(await (await request.get(`${api}/transactions?limit=500&person=${person}`)).json()).transactions;
   const rules=await (await request.get(`${api}/flow-rules`)).json();
   const groups=new Map<string,any[]>();
-  for(const t of all) { const name=t.merchant_name || t.name; if(!t.flow_override && t.amount>0) groups.set(name,[...(groups.get(name)||[]),t]); }
+  for(const t of all) { const name=t.merchant_name || t.name; if(!t.pending && !t.flow_override && t.amount>0) groups.set(name,[...(groups.get(name)||[]),t]); }
   const candidates=[...groups.values()].filter(g=>g.length>=3 && !rules.some((r:any)=>r.merchant_normalized===(g[0].merchant_name || g[0].name).toLowerCase().trim()));
   const group=candidates[info.project.name==='mobile' ? 1 : 0];
   test.skip(!group, 'Need a merchant with three transactions and no flow rule');

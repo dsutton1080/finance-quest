@@ -7,7 +7,8 @@ test('desktop transactions group rows and keep filters compact', async ({ page }
   await expect(table).toBeVisible();
   await expect(table.getByRole('columnheader', { name: 'Date', exact: true })).toHaveCount(0);
   await expect(table.locator('tbody th[scope="rowgroup"]').first()).toBeVisible();
-  await expect(table.locator('tbody tr[data-transaction-id]').filter({ hasText: 'Personal' })).toHaveCount(0);
+  // Exact text: the books badge, not categories such as "Personal Care".
+  await expect(table.locator('tbody tr[data-transaction-id]').getByText('Personal', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Clear filters', exact: true })).toHaveCount(0);
 
   const account = page.getByLabel('Account');
