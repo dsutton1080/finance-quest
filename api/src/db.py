@@ -308,6 +308,16 @@ CREATE INDEX idx_chat_proposals_conversation ON chat_proposals(conversation_id, 
         CHECK(category IS NOT NULL OR is_business IS NOT NULL OR flow IS NOT NULL OR review IS NOT NULL)
     );""",
     10: """ALTER TABLE transactions ADD COLUMN flow_override TEXT; CREATE TABLE flow_rules (merchant_normalized TEXT PRIMARY KEY, flow TEXT NOT NULL, created_at TEXT NOT NULL);""",
+    12: """
+CREATE TABLE push_subscriptions (
+    endpoint TEXT PRIMARY KEY,
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX push_subscriptions_person ON push_subscriptions(person_id);
+CREATE TABLE app_secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL)""",
     9: "CREATE TABLE household_facts (fact_id TEXT PRIMARY KEY, person_id INTEGER REFERENCES people(id), text TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);",
 }
 

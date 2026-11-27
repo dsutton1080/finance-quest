@@ -156,10 +156,10 @@ class AlertPrefs(BaseModel):
 
 @router.get('/alerts/settings')
 def alert_settings():
-    from .alerts import NTFY_URL
+    from .alerts import APP_URL, NTFY_URL
     with db.connect(get_settings().db_path) as conn:
-        rows = [dict(r) for r in conn.execute('SELECT a.*, p.name FROM alert_preferences a JOIN people p ON p.id=a.person_id ORDER BY person_id')]
-    return {'server_url': NTFY_URL, 'preferences': rows}
+        rows = [dict(r) for r in conn.execute('SELECT a.*, p.name, (SELECT COUNT(*) FROM push_subscriptions s WHERE s.person_id=a.person_id) AS push_devices FROM alert_preferences a JOIN people p ON p.id=a.person_id ORDER BY person_id')]
+    return {'server_url': NTFY_URL, 'app_url': APP_URL if APP_URL.startswith('https://') else None, 'preferences': rows}
 
 
 @router.post('/alerts/topic')
@@ -182,19 +182,64 @@ def save_alert_settings(person_id: int, body: AlertPrefs):
 
 @router.post('/alerts/test/{person_id}')
 def test_alert(person_id: int):
-    from .alerts import publish
-    with db.connect(get_settings().db_path) as conn:
+    from . import alerts
+    path = get_settings().db_path
+    with db.connect(path) as conn:
         person_check(conn, person_id)
         row = conn.execute('SELECT topic FROM alert_preferences WHERE person_id=?', (person_id,)).fetchone()
-    if not row or not row['topic']:
-        raise HTTPException(422, 'Save a topic first')
+    topic = row['topic'] if row else ''
     try:
-        publish(row['topic'], 'Finance Quest test', 'Notifications are connected. This is a test.', ['white_check_mark'], 3)
+        via = alerts.deliver(path, person_id, topic, 'Finance Quest test', 'Notifications are connected. This is a test.', ['white_check_mark'], 3)
+    except alerts.NotConfigured:
+        raise HTTPException(422, 'Turn on notifications for this phone, or save an ntfy topic first')
     except HTTPException:
         raise
     except Exception:
-        raise HTTPException(502, 'ntfy could not confirm delivery; check server and topic')
-    return {'sent': True}
+        raise HTTPException(502, 'The test notification could not be delivered. Try again shortly.')
+    return {'sent': True, 'via': via}
+
+
+class PushKeys(BaseModel):
+    p256dh: str = Field(pattern=r'^[A-Za-z0-9_-]{80,100}={0,2}$')
+    auth: str = Field(pattern=r'^[A-Za-z0-9_-]{16,32}={0,2}$')
+
+
+class PushSubscriptionIn(BaseModel):
+    endpoint: str = Field(max_length=1000, pattern=r'^https://[^/\s]+/\S*$')
+    expirationTime: int | float | None = None
+    keys: PushKeys
+
+
+class PushEndpoint(BaseModel):
+    endpoint: str = Field(max_length=1000)
+
+
+@router.get('/alerts/push/key')
+def push_key():
+    from .alerts import vapid
+    return {'public_key': vapid(get_settings().db_path)[1]}
+
+
+@router.post('/alerts/push/{person_id}')
+def push_subscribe(person_id: int, body: PushSubscriptionIn):
+    """Register this phone for a person. Re-registering the same phone moves it."""
+    with db.connect(get_settings().db_path) as conn:
+        if not conn.execute('SELECT 1 FROM people WHERE id=?', (person_id,)).fetchone():
+            raise HTTPException(404, 'Unknown person')
+        conn.execute('INSERT INTO push_subscriptions VALUES(?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET person_id=excluded.person_id, p256dh=excluded.p256dh, auth=excluded.auth',
+                     (body.endpoint, person_id, body.keys.p256dh, body.keys.auth, db.utcnow()))
+        conn.commit()
+        n = conn.execute('SELECT COUNT(*) FROM push_subscriptions WHERE person_id=?', (person_id,)).fetchone()[0]
+    return {'push_devices': n}
+
+
+@router.delete('/alerts/push/{person_id}')
+def push_unsubscribe(person_id: int, body: PushEndpoint):
+    with db.connect(get_settings().db_path) as conn:
+        conn.execute('DELETE FROM push_subscriptions WHERE endpoint=? AND person_id=?', (body.endpoint, person_id))
+        conn.commit()
+        n = conn.execute('SELECT COUNT(*) FROM push_subscriptions WHERE person_id=?', (person_id,)).fetchone()[0]
+    return {'push_devices': n}
 
 
 @router.post('/alerts/run')

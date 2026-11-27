@@ -59,7 +59,7 @@ export function useSettingsAction() {
       live.current = false;
     };
   }, []);
-  async function run(fn: () => Promise<unknown>, message = "Changes saved.") {
+  async function run(fn: () => Promise<unknown>, message: string | (() => string) = "Changes saved.") {
     if (running.current) return false;
     running.current = true;
     setBusy(true);
@@ -68,7 +68,7 @@ export function useSettingsAction() {
     try {
       await fn();
       if (!live.current) return false;
-      setNotice(message);
+      setNotice(typeof message === "function" ? message() : message);
       return true;
     } catch (e) {
       if (live.current) setError(e instanceof Error ? e.message : String(e));

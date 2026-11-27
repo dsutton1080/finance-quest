@@ -21,6 +21,10 @@ services:
       FINANCE_LEDGER_PATH: /ledger/ledger.jsonl
       LLM_BASE_URL: http://localhost:9080/v1   # llama-swap (host network)
       LLM_MODEL: qwen3.8-27b
+      # https address phones use (needed for Web Push). Served by
+      #   tailscale serve --bg --https=8444 http://127.0.0.1:8440
+      #   tailscale serve --bg --https=8444 --set-path /api http://127.0.0.1:8441
+      APP_URL: https://host.example.ts.net:8444
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import httpx; httpx.get('http://localhost:8441/health', timeout=4).raise_for_status()\""]
       interval: 30s

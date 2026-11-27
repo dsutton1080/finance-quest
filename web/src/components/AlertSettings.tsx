@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { ReactNode, useEffect, useState } from "react";
 import {
   AlertPreference,
   generateTopic,
@@ -8,6 +8,18 @@ import {
 } from "../lib/api";
 import { validNotificationTopic } from "../lib/settings";
 import { usePeople } from "../lib/people";
+import {
+  currentSubscription,
+  isIOS,
+  isStandalone,
+  loadPushKey,
+  pushCapable,
+  pushPerson,
+  pushPrepared,
+  pushReady,
+  turnOff,
+  turnOn,
+} from "../lib/push";
 import {
   ActionFeedback,
   LoadingRows,
@@ -35,7 +47,9 @@ export default function AlertSettings() {
     <>
       <p className="text-xs leading-5 text-slate-400">
         Alerts arrive as one daily digest per person. Business alerts go to both
-        people; each person’s choices still apply.
+        people; each person’s choices still apply. Phones with notifications
+        turned on get them first; ntfy is used only for people with no phone
+        turned on.
       </p>
       {error ? (
         <ReadFailure error={error} retry={retry} />
@@ -49,6 +63,8 @@ export default function AlertSettings() {
               key={p.person_id}
               initial={p}
               server={data.server_url}
+              appUrl={data.app_url}
+              people={data.preferences}
             />
           ))
       )}
@@ -58,17 +74,29 @@ export default function AlertSettings() {
 function PreferenceForm({
   initial,
   server,
+  appUrl,
+  people,
 }: {
   initial: AlertPreference;
   server: string;
+  appUrl: string | null;
+  people: AlertPreference[];
 }) {
   const [p, setP] = useState(initial);
   const [saved, setSaved] = useState(initial);
   const [testFailed, setTestFailed] = useState(false);
   const action = useSettingsAction();
   const dirty = JSON.stringify(p) !== JSON.stringify(saved);
+  const [phoneOn, setPhoneOn] = useState(false);
+  const reachable = Boolean(p.topic) || p.push_devices > 0 || phoneOn;
+  // Device counts change outside the form; keep them out of "unsaved changes".
+  const setDevices = (n: number) => {
+    setP((c) => ({ ...c, push_devices: n }));
+    setSaved((c) => ({ ...c, push_devices: n }));
+  };
   async function save(test: boolean) {
     setTestFailed(false);
+    let via: "push" | "ntfy" | null = null;
     await action.run(
       async () => {
         if (!validNotificationTopic(p.topic))
@@ -79,7 +107,8 @@ function PreferenceForm({
         setSaved(p);
         if (test) {
           try {
-            await testAlert(p.person_id);
+            const r = await testAlert(p.person_id);
+            via = r.via;
           } catch {
             setTestFailed(true);
             throw new Error(
@@ -88,18 +117,25 @@ function PreferenceForm({
           }
         }
       },
-      test
-        ? "Settings saved. Test notification sent."
-        : "Notification settings saved.",
+      () =>
+        test
+          ? via === "push"
+            ? "Settings saved. Test sent to phone notifications."
+            : "Settings saved. Test sent. Check the ntfy app."
+          : "Notification settings saved.",
     );
   }
   return (
     <SettingsPanel title={p.name}>
       <div className="mb-3 flex items-center justify-between gap-2">
         <p
-          className={`text-xs ${saved.topic ? "text-emerald-300" : "text-slate-400"}`}
+          className={`text-xs ${saved.topic || saved.push_devices > 0 ? "text-emerald-300" : "text-slate-400"}`}
         >
-          {saved.topic ? "Delivery configured" : "Delivery is off"}
+          {saved.push_devices > 0
+            ? `Phone notifications on (${saved.push_devices} ${saved.push_devices === 1 ? "phone" : "phones"})`
+            : saved.topic
+              ? "Delivery configured (ntfy)"
+              : "Delivery is off"}
         </p>
         {dirty && (
           <span className="text-xs text-amber-200">Unsaved changes</span>
@@ -137,14 +173,22 @@ function PreferenceForm({
               </label>
             ))}
           </fieldset>
+          <PhonePush
+            person={p}
+            people={people}
+            appUrl={appUrl}
+            onDevices={setDevices}
+            onPhoneOn={setPhoneOn}
+          />
           <details className="mt-3 border-y border-slate-700">
             <summary className="flex min-h-12 cursor-pointer items-center justify-between text-sm">
-              Delivery setup{" "}
-              <span className="text-xs text-emerald-300">ntfy</span>
+              ntfy (optional){" "}
+              <span className="text-xs text-emerald-300">fallback</span>
             </summary>
             <p className="mb-3 text-xs leading-5 text-slate-400">
-              In the ntfy app, add this server and subscribe to your private
-              topic. A blank topic disables delivery. Treat topics as shared
+              Used only when no phone has notifications turned on for{" "}
+              {p.name}. In the ntfy app, add this server and subscribe to your
+              private topic. A blank topic disables ntfy. Treat topics as shared
               secrets.
             </p>
             <label className="block text-xs text-slate-400">
@@ -185,16 +229,16 @@ function PreferenceForm({
             <button
               disabled={action.busy || !dirty}
               className={saveClass}
-              aria-label={`Save alerts for ${p.name}`}
+              aria-label={`Save changes for ${p.name}`}
             >
               {action.busy ? "Working…" : "Save changes"}
             </button>
             <button
               type="button"
-              disabled={action.busy || !p.topic}
+              disabled={action.busy || !reachable}
               onClick={() => void save(true)}
               className={buttonClass}
-              aria-label={`Save and send test for ${p.name}`}
+              aria-label={`Save & send test for ${p.name}`}
             >
               Save & send test
             </button>
@@ -220,5 +264,146 @@ function PreferenceForm({
         </button>
       )}
     </SettingsPanel>
+  );
+}
+
+type PushView =
+  | { kind: "info"; status: string; help: ReactNode }
+  | { kind: "toggle"; on: boolean; owner: string | null };
+
+/** "On this phone" control: subscribe this device to Web Push for one person. */
+function PhonePush({
+  person,
+  people,
+  appUrl,
+  onDevices,
+  onPhoneOn,
+}: {
+  person: AlertPreference;
+  people: AlertPreference[];
+  appUrl: string | null;
+  onDevices: (n: number) => void;
+  onPhoneOn: (on: boolean) => void;
+}) {
+  const [view, setView] = useState<PushView | null>(null);
+  const [revision, setRevision] = useState(0);
+  const action = useSettingsAction();
+  useEffect(() => {
+    let live = true;
+    const show = (v: PushView) => {
+      if (!live) return;
+      setView(v);
+      onPhoneOn(v.kind === "toggle" && v.on);
+    };
+    if (!window.isSecureContext) {
+      show({
+        kind: "info",
+        status: "Not available at this address",
+        help: appUrl ? (
+          <>
+            Open <a className="underline" href={appUrl}>{appUrl}</a>, add it to
+            your Home Screen, and turn this on there.
+          </>
+        ) : (
+          "Phone notifications need the app’s https address."
+        ),
+      });
+    } else if (isIOS() && !isStandalone()) {
+      show({
+        kind: "info",
+        status: "Use the Home Screen app",
+        help: "In Safari, tap Share → Add to Home Screen. Open Finance from your Home Screen and turn this on there.",
+      });
+    } else if (!pushCapable()) {
+      show({ kind: "info", status: "Not supported in this browser", help: "" });
+    } else if (Notification.permission === "denied") {
+      show({
+        kind: "info",
+        status: "Blocked",
+        help: isIOS()
+          ? "Allow them in iOS Settings → Notifications → Finance."
+          : "Allow notifications for this site in your browser settings.",
+      });
+    } else {
+      loadPushKey().catch(() => {});
+      pushReady()
+        .then(() => currentSubscription())
+        .then((sub) => {
+          const ownerId = sub ? pushPerson() : null;
+          const owner = people.find((x) => x.person_id === ownerId);
+          show({ kind: "toggle", on: Boolean(sub) && ownerId === person.person_id, owner: sub && owner ? owner.name : null });
+        })
+        .catch(() => show({ kind: "info", status: "Not available right now", help: "" }));
+    }
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [person.person_id, appUrl, revision]);
+
+  const status = !view
+    ? "Checking…"
+    : view.kind === "info"
+      ? view.status
+      : view.on
+        ? "On"
+        : view.owner
+          ? `On for ${view.owner}`
+          : "Off";
+  const help = !view
+    ? ""
+    : view.kind === "info"
+      ? view.help
+      : view.on
+        ? "Tapping a notification opens this app."
+        : view.owner
+          ? `Turning on moves this phone’s notifications to ${person.name}.`
+          : "Get alerts that open this app when tapped.";
+  const toggle = () => {
+    if (view?.kind !== "toggle") return;
+    if (!view.on && !pushPrepared()) {
+      void action.run(() => Promise.reject(new Error("Still getting ready. Try again in a moment.")));
+      return;
+    }
+    const on = view.on;
+    // turnOn() calls subscribe synchronously inside run(), still within the tap.
+    void action
+      .run(
+        async () => {
+          const n = on ? await turnOff(person.person_id) : await turnOn(person.person_id);
+          if (n != null) onDevices(n);
+        },
+        on ? "Notifications off for this phone." : "Notifications on for this phone.",
+      )
+      .then(() => setRevision((r) => r + 1));
+  };
+  return (
+    <div className="mt-3 border-t border-slate-700 pt-3">
+      <div className="flex min-h-11 items-center justify-between gap-3 text-sm">
+        <span>
+          On this phone
+          <span
+            className="mt-1 block text-xs text-slate-400"
+            aria-live="polite"
+            data-testid={`push-status-${person.person_id}`}
+          >
+            {status}
+          </span>
+        </span>
+        {view?.kind === "toggle" && (
+          <button
+            type="button"
+            className={buttonClass}
+            disabled={action.busy}
+            onClick={toggle}
+            aria-label={`${view.on ? "Turn off" : "Turn on"} phone notifications for ${person.name}`}
+          >
+            {view.on ? "Turn off" : "Turn on"}
+          </button>
+        )}
+      </div>
+      {help && <p className="mt-1 text-xs leading-5 text-slate-400">{help}</p>}
+      <ActionFeedback {...action} />
+    </div>
   );
 }

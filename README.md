@@ -8,7 +8,7 @@ Features: transaction feed + balances, deterministic recurring/subscription
 detection with price-increase flags, monthly category budgets with override
 support, net-worth tracking from nightly balance snapshots, **Money flow** Sankey with
 period totals, category drill-down and a Dashboard preview, and an **Ask** page
-to chat with the local Qwen finance agent. Mobile bottom navigation, goals, monthly recaps, opt-in ntfy notifications and home-screen icons are included.
+to chat with the local Qwen finance agent. Mobile bottom navigation, goals, monthly recaps, opt-in phone (Web Push) and ntfy notifications and home-screen icons are included.
 
 ## Household (User 1 + User 2)
 
@@ -240,21 +240,49 @@ The centre is total funding, including refund and deficit sources, rather than i
 Business retained cash includes capital contributions and is not operating profit.
 
 
-## Notifications (ntfy)
+## Notifications
 
-Settings → Notifications lets each person generate a private topic, choose alert
-kinds, Save, or **Save & send test**. Subscribe in the ntfy phone app using server
-`http://localhost:8091` and the exact topic shown. Blank topics disable
-publishing; all six alert kinds default on. Business alerts and Business/Together
-recaps go to both configured people. Each recipient's toggle still applies.
+Settings → Notifications has a section per person.
 
-The API publishes JSON to the server's base URL, with topic, title, message,
+**Phone notifications (preferred).** These are Web Push notifications sent by the
+API itself, so tapping one opens the home-screen app instead of a browser tab.
+On each phone:
+
+1. Open `https://host.example.ts.net:8444` in Safari (Tailscale on).
+2. Tap Share → Add to Home Screen, then open Finance from the Home Screen.
+3. Go to Settings → Notifications → *On this phone* → **Turn on**, allow
+   notifications, then **Save & send test**.
+
+This needs iOS 16.4 or later and has to be done inside the home-screen app. A
+phone belongs to one person; turning it on for the other person moves it. The
+app re-registers the phone each time it opens, so a database restore doesn't
+silently stop delivery. VAPID keys are generated on first use and stored in the
+`app_secrets` table; `GET /alerts/push/key` returns the public key,
+`POST /alerts/push/{person}` registers a subscription and
+`DELETE /alerts/push/{person}` (`{endpoint}`) removes it.
+
+The https address is tailnet-only, from `tailscale serve`: `/` goes to the web
+container (:8440) and `/api` to the API (:8441), so the page and API share one
+origin. Service workers and Web Push don't work over plain http; the http
+address keeps working for everything else.
+
+**ntfy (fallback).** Each person can also generate a private topic and subscribe
+in the ntfy phone app using server `http://localhost:8091` and the exact
+topic shown. ntfy is used only for people with no phone turned on, so nobody gets
+everything twice. If the push service says a phone's subscription has expired
+(404/410), it is removed and ntfy takes over in the same send. If every phone
+fails temporarily, the send counts as failed, with no ntfy duplicate. People
+with neither a phone nor a topic get nothing. All six alert kinds default on.
+Business alerts and Business/Together recaps go to both people. Each
+recipient's toggle still applies.
+
+The API publishes JSON to the ntfy server's base URL, with topic, title, message,
 tags, priority and click URL. Optional API environment variables are `NTFY_URL`
-(default above), `APP_URL` (default `http://localhost:8440`) and
+(default above), `APP_URL` (the https address in `docker-compose.yml`; also the
+ntfy click URL and the VAPID contact unless `VAPID_SUBJECT` is set) and
 `FINANCE_TIMEZONE` (default `America/Chicago`, used for notification days and
-new planning reports). Set APP_URL to the LAN/Tailscale address both phones use.
-No auth is added to the trusted-LAN app or ntfy. Generated topics are random
-shared secrets; anyone with a topic can subscribe.
+new planning reports). No auth is added to the trusted-LAN app or ntfy.
+Generated topics are random shared secrets; anyone with a topic can subscribe.
 
 `POST /alerts/run` makes no Plaid or model calls. It checks connection/login
 status, recorded sync failures, active/non-cancelled recurring bills due in the
@@ -279,12 +307,12 @@ at-most-once attempt policy; still-relevant unsent events can appear tomorrow.
 Inspect `/alerts/run` results (`failed`, `pending` reservations in the DB) and
 `alerts.log` when diagnosing delivery. A crash after the server accepts a message
 can leave a pending reservation: no second attempt is made that day. Digest text
-is capped below ntfy's normal 4 KB limit, with an omitted-alert count and app link.
+is capped below ntfy's normal 4 KB limit (and trimmed to 3,000 bytes for Web Push), with an omitted-alert count and app link.
 Only displayed events are marked sent; still-relevant omitted events can appear
 on a later day. Monthly recaps are prioritized before other alerts and individual
 long lines are bounded.
 Manual test sends bypass digest limits. Unit tests always mock publishing; the
-real publisher refuses execution inside pytest. `FQ_STAGING=1` restricts all saved
+real ntfy publisher and Web Push sender refuse to run inside pytest. `FQ_STAGING=1` restricts all saved
 and published topics to `fq-staging-test-*`, including generated topics.
 
 ## Goals and monthly recap

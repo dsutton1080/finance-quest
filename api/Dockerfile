@@ -8,7 +8,8 @@ RUN pip install --no-cache-dir \
     "uvicorn[standard]>=0.32" \
     "httpx>=0.28" \
     "pydantic>=2.9" \
-    "pydantic-settings>=2.6"
+    "pydantic-settings>=2.6" \
+    "pywebpush>=2.0,<3"
 
 COPY src/ ./src/
 

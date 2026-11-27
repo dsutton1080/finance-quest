@@ -10,8 +10,15 @@ function sameHost(port: number): string {
   return `${window.location.protocol}//${window.location.hostname}:${port}`;
 }
 
+// Over https (the tailnet address that phone notifications need), the API is
+// served on the same origin under /api, so the page never mixes in plain http.
+function defaultBase(): string {
+  if (typeof window !== "undefined" && window.location.protocol === "https:") return `${window.location.origin}/api`;
+  return sameHost(8441);
+}
+
 export const API_BASE =
-  ENV_API_BASE && ENV_API_BASE.length > 0 ? ENV_API_BASE : sameHost(8441);
+  ENV_API_BASE && ENV_API_BASE.length > 0 ? ENV_API_BASE : defaultBase();
 
 // A person ID scopes personal books; null = Together; BUSINESS = shared books.
 export const BUSINESS = -1;
@@ -408,11 +415,14 @@ export const addContribution = (id: number, amount: number, date: string, note: 
 export const removeContribution = (goal: number, id: number) => req(`/goals/${goal}/contributions/${id}`, {method: "DELETE"});
 export type RecapReport = {month: string; totals: MoneyFlow["totals"]; prior_totals: MoneyFlow["totals"]; deltas: Record<string,number|null>; daily: {date: string; spent: number; count: number; top_category: string | null}[]; weekdays: {weekday: number; total: number; avg: number; days: number}[]; top_categories: {key: string; label: string; amount: number; prior: number; delta: number}[]; top_merchants: RecapReport["top_categories"]; unusual_charges: {transaction_id: string; date: string; merchant: string; amount: number; reason: string}[]; budgets: {person_id: number; category: string; label: string; limit: number; spent: number; met: boolean}[]; goals: Goal[]; new_recurring: {stream_id: string; merchant: string; amount: number}[]; price_increases: {stream_id: string; merchant: string; amount: number; price_increase_pct: number}[]; coverage: MoneyFlow["coverage"]; prior_coverage: MoneyFlow["coverage"]; notes: string[] };
 export const getRecap = (month?: string, person: PersonScope = null) => req<RecapReport>(scoped(`/recap${month ? `?month=${month}` : ""}`, person));
-export type AlertPreference = { person_id: number; name: string; topic: string; connection: boolean; sync_failure: boolean; bills: boolean; unusual: boolean; budgets: boolean; recap: boolean };
-export const getAlertSettings = () => req<{server_url: string; preferences: AlertPreference[]}>("/alerts/settings");
+export type AlertPreference = { person_id: number; name: string; topic: string; connection: boolean; sync_failure: boolean; bills: boolean; unusual: boolean; budgets: boolean; recap: boolean; push_devices: number };
+export const getAlertSettings = () => req<{server_url: string; app_url: string | null; preferences: AlertPreference[]}>("/alerts/settings");
 export const generateTopic = () => req<{topic: string}>("/alerts/topic", {method: "POST"});
-export const saveAlertPreference = (p: AlertPreference) => { const {person_id, name: _name, ...body} = p; return req(`/alerts/settings/${person_id}`, {method: "PUT", body: JSON.stringify(body)}); };
-export const testAlert = (id: number) => req(`/alerts/test/${id}`, {method: "POST"});
+export const saveAlertPreference = (p: AlertPreference) => { const {person_id, name: _name, push_devices: _devices, ...body} = p; return req(`/alerts/settings/${person_id}`, {method: "PUT", body: JSON.stringify(body)}); };
+export const testAlert = (id: number) => req<{sent: boolean; via: "push" | "ntfy"}>(`/alerts/test/${id}`, {method: "POST"});
+export const getPushKey = () => req<{public_key: string}>("/alerts/push/key", {cache: "no-store"});
+export const subscribePush = (id: number, sub: PushSubscriptionJSON) => req<{push_devices: number}>(`/alerts/push/${id}`, {method: "POST", body: JSON.stringify(sub)});
+export const unsubscribePush = (id: number, endpoint: string) => req<{push_devices: number}>(`/alerts/push/${id}`, {method: "DELETE", body: JSON.stringify({endpoint})});
 
 export type DashboardSections = {
   hero: { net_worth: number | null; cash_balance: number | null; card_balances: number | null; invested: number | null; profit: number | null; cash_fallback_count: number; missing_balance_count: number; split: {person_id: number; net: number | null}[] } & Pick<Awaited<ReturnType<typeof getNetWorth>>, 'comparable_series' | 'comparable_change' | 'comparison_note' | 'comparable_account_count' | 'current_account_count'>;
