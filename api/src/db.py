@@ -318,6 +318,23 @@ CREATE TABLE push_subscriptions (
 );
 CREATE INDEX push_subscriptions_person ON push_subscriptions(person_id);
 CREATE TABLE app_secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL)""",
+    13: """
+CREATE TABLE purchase_sharing (
+    person_id INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+    recipient_id INTEGER REFERENCES people(id) ON DELETE SET NULL,
+    fast_food INTEGER NOT NULL DEFAULT 0 CHECK(fast_food IN (0,1)),
+    groceries INTEGER NOT NULL DEFAULT 0 CHECK(groceries IN (0,1)),
+    extra_fast_food TEXT NOT NULL DEFAULT '[]',
+    extra_groceries TEXT NOT NULL DEFAULT '[]',
+    enabled_at TEXT
+);
+CREATE TABLE purchase_alerts (
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    recipient_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    purchase_key TEXT NOT NULL,
+    sent_at TEXT NOT NULL,
+    PRIMARY KEY(person_id, recipient_id, purchase_key)
+)""",
     9: "CREATE TABLE household_facts (fact_id TEXT PRIMARY KEY, person_id INTEGER REFERENCES people(id), text TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);",
 }
 

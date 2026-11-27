@@ -420,6 +420,9 @@ export const getAlertSettings = () => req<{server_url: string; app_url: string |
 export const generateTopic = () => req<{topic: string}>("/alerts/topic", {method: "POST"});
 export const saveAlertPreference = (p: AlertPreference) => { const {person_id, name: _name, push_devices: _devices, ...body} = p; return req(`/alerts/settings/${person_id}`, {method: "PUT", body: JSON.stringify(body)}); };
 export const testAlert = (id: number) => req<{sent: boolean; via: "push" | "ntfy"}>(`/alerts/test/${id}`, {method: "POST"});
+export type PurchaseSharing = { person_id: number; recipient_id: number | null; fast_food: boolean; groceries: boolean; extra_fast_food: string[]; extra_groceries: string[]; enabled_at: string | null };
+export const getPurchaseSharing = () => req<{sharing: PurchaseSharing[]}>("/alerts/purchase-sharing");
+export const savePurchaseSharing = (s: PurchaseSharing) => { const {person_id, enabled_at: _since, ...body} = s; return req<PurchaseSharing>(`/alerts/purchase-sharing/${person_id}`, {method: "PUT", body: JSON.stringify(body)}); };
 export const getPushKey = () => req<{public_key: string}>("/alerts/push/key", {cache: "no-store"});
 export const subscribePush = (id: number, sub: PushSubscriptionJSON) => req<{push_devices: number}>(`/alerts/push/${id}`, {method: "POST", body: JSON.stringify(sub)});
 export const unsubscribePush = (id: number, endpoint: string) => req<{push_devices: number}>(`/alerts/push/${id}`, {method: "DELETE", body: JSON.stringify({endpoint})});

@@ -247,3 +247,56 @@ def run_alerts():
     from .alerts import run
     cfg, _, _ = modules()
     return run(get_settings().db_path, cfg)
+
+
+class PurchaseSharing(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    recipient_id: int | None = None
+    fast_food: bool = False
+    groceries: bool = False
+    extra_fast_food: list[str] = Field(default_factory=list, max_length=50)
+    extra_groceries: list[str] = Field(default_factory=list, max_length=50)
+
+
+def _clean_terms(terms):
+    out = []
+    for t in terms:
+        t = ' '.join(t.split())[:60]
+        if len(t) < 3:
+            raise HTTPException(422, 'Merchant names need at least 3 characters')
+        if t.lower() not in (x.lower() for x in out):
+            out.append(t)
+    return out
+
+
+@router.get('/alerts/purchase-sharing')
+def purchase_sharing():
+    from . import purchases
+    with db.connect(get_settings().db_path) as conn:
+        return {'sharing': purchases.settings(conn)}
+
+
+@router.put('/alerts/purchase-sharing/{person_id}')
+def save_purchase_sharing(person_id: int, body: PurchaseSharing):
+    from . import purchases
+    with db.connect(get_settings().db_path) as conn:
+        if not conn.execute('SELECT 1 FROM people WHERE id=?', (person_id,)).fetchone():
+            raise HTTPException(404, 'Unknown person')
+        if (body.fast_food or body.groceries) and body.recipient_id is None:
+            raise HTTPException(422, 'Choose who gets the alerts')
+        if body.recipient_id is not None:
+            if body.recipient_id == person_id:
+                raise HTTPException(422, 'Choose someone else to get the alerts')
+            if not conn.execute('SELECT 1 FROM people WHERE id=?', (body.recipient_id,)).fetchone():
+                raise HTTPException(422, 'Unknown person')
+        conn.execute('BEGIN IMMEDIATE')
+        purchases.save(conn, person_id, body.recipient_id, body.fast_food, body.groceries,
+                       _clean_terms(body.extra_fast_food), _clean_terms(body.extra_groceries))
+        conn.commit()
+        return next(s for s in purchases.settings(conn) if s['person_id'] == person_id)
+
+
+@router.post('/alerts/purchases/run')
+def run_purchase_alerts():
+    from . import purchases
+    return purchases.run(get_settings().db_path)

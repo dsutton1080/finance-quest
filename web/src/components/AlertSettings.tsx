@@ -1,7 +1,10 @@
 import { ReactNode, useEffect, useState } from "react";
 import {
   AlertPreference,
+  PurchaseSharing,
   generateTopic,
+  getPurchaseSharing,
+  savePurchaseSharing,
   getAlertSettings,
   saveAlertPreference,
   testAlert,
@@ -68,6 +71,7 @@ export default function AlertSettings() {
             />
           ))
       )}
+      {data && <PurchaseSharingSettings people={data.preferences} />}
     </>
   );
 }
@@ -405,5 +409,139 @@ function PhonePush({
       {help && <p className="mt-1 text-xs leading-5 text-slate-400">{help}</p>}
       <ActionFeedback {...action} />
     </div>
+  );
+}
+
+const terms = (text: string) =>
+  text
+    .split(/[\n,]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+/** Opt-in: alert a partner when this person buys fast food or groceries. */
+function PurchaseSharingSettings({ people }: { people: AlertPreference[] }) {
+  const { view } = usePeople();
+  const { data, error, retry } = useSettingsRead(getPurchaseSharing);
+  if (error) return <ReadFailure error={error} retry={retry} />;
+  if (!data) return <LoadingRows label="purchase sharing" />;
+  return (
+    <>
+      {data.sharing
+        .filter((s) => view === null || view < 0 || s.person_id === view)
+        .map((s) => (
+          <PurchaseSharingForm key={s.person_id} initial={s} people={people} />
+        ))}
+    </>
+  );
+}
+
+function PurchaseSharingForm({
+  initial,
+  people,
+}: {
+  initial: PurchaseSharing;
+  people: AlertPreference[];
+}) {
+  const me = people.find((p) => p.person_id === initial.person_id)!;
+  const others = people.filter((p) => p.person_id !== initial.person_id);
+  const start = { ...initial, recipient_id: initial.recipient_id ?? others[0]?.person_id ?? null };
+  const [s, setS] = useState(start);
+  const [saved, setSaved] = useState(start);
+  const [fastText, setFastText] = useState(initial.extra_fast_food.join("\n"));
+  const [grocText, setGrocText] = useState(initial.extra_groceries.join("\n"));
+  const action = useSettingsAction();
+  const current = { ...s, extra_fast_food: terms(fastText), extra_groceries: terms(grocText) };
+  const dirty = JSON.stringify(current) !== JSON.stringify(saved);
+  const recipient = people.find((p) => p.person_id === s.recipient_id);
+  const on = saved.fast_food || saved.groceries;
+  const recipientReachable = recipient && (recipient.topic || recipient.push_devices > 0);
+  if (!others.length) return null;
+  return (
+    <SettingsPanel title={`Share ${me.name}’s purchases`}>
+      <p className="mb-3 text-xs leading-5 text-slate-400">
+        For accountability: {recipient?.name ?? "your partner"} gets a
+        notification with the merchant and amount when {me.name} buys fast
+        food or groceries on {me.name}’s own accounts. Purchases show up 1–2
+        hours after the bank reports them. Only purchases from the day this is
+        turned on are shared.
+      </p>
+      <form
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void action.run(async () => {
+            const r = await savePurchaseSharing(current);
+            const next = { ...r, recipient_id: r.recipient_id ?? current.recipient_id };
+            setS(next);
+            setSaved(next);
+            setFastText(r.extra_fast_food.join("\n"));
+            setGrocText(r.extra_groceries.join("\n"));
+          }, "Purchase sharing saved.");
+        }}
+      >
+        <fieldset disabled={action.busy}>
+          {others.length > 1 && (
+            <label className="block text-xs text-slate-400">
+              Send alerts to
+              <select
+                className={fieldClass}
+                value={s.recipient_id ?? ""}
+                onChange={(e) => setS({ ...s, recipient_id: Number(e.target.value) })}
+              >
+                {others.map((p) => (
+                  <option key={p.person_id} value={p.person_id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <fieldset className="divide-y divide-slate-800">
+            <legend className="sr-only">Purchases to share</legend>
+            {(
+              [
+                ["fast_food", "Fast food", fastText, setFastText, "e.g. Burger Spot"],
+                ["groceries", "Groceries", grocText, setGrocText, "e.g. Costco"],
+              ] as const
+            ).map(([key, label, text, setText, example]) => (
+              <div key={key} className="py-2">
+                <label className="flex min-h-12 cursor-pointer items-center justify-between gap-4 text-sm">
+                  <span>{label}</span>
+                  <input
+                    className="shrink-0 accent-emerald-500"
+                    type="checkbox"
+                    checked={s[key]}
+                    onChange={(e) => setS({ ...s, [key]: e.target.checked })}
+                  />
+                </label>
+                {s[key] && (
+                  <label className="block text-xs text-slate-400">
+                    Also count these merchants as {label.toLowerCase()} (one per line)
+                    <textarea
+                      rows={2}
+                      className={fieldClass}
+                      placeholder={example}
+                      value={text}
+                      onChange={(e) => setText(e.target.value)}
+                    />
+                  </label>
+                )}
+              </div>
+            ))}
+          </fieldset>
+          {on && recipient && !recipientReachable && (
+            <p className="mt-2 text-xs leading-5 text-amber-200" role="status">
+              {recipient.name} hasn’t set up notifications yet, so nothing can be
+              delivered. Purchases wait for up to 7 days, until {recipient.name} turns on
+              phone notifications or saves an ntfy topic above.
+            </p>
+          )}
+          <button disabled={action.busy || !dirty} className={`${saveClass} mt-3`}>
+            {action.busy ? "Working…" : "Save changes"}
+          </button>
+        </fieldset>
+      </form>
+      <ActionFeedback {...action} />
+    </SettingsPanel>
   );
 }
