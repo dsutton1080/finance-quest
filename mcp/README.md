@@ -13,6 +13,16 @@ per-row `owner` fields. Existing tools also take `books: "personal"|"business"`
 transactions, and owner draws/contributions. `person` applies within personal
 books; business is shared and ignores `person`.
 
+## Setup
+
+Copy the examples and fill in your household's details (both copies are
+git-ignored):
+
+```bash
+cp mcp/config.example.json mcp/config.json
+cp mcp/notes.example.md mcp/notes.md
+```
+
 ## Business books
 
 Designation precedence is transaction override → normalized merchant rule →
