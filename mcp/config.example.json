@@ -1,0 +1,44 @@
+{
+  "db_path": "../data/finance.db",
+  "ledger_path": "~/finance/ledger.jsonl",
+  "internal_transfer_patterns": [
+    "rocket money"
+  ],
+  "category_labels": {
+    "GOVERNMENT_AND_NON_PROFIT": "Giving & Donations"
+  },
+  "notes_path": "notes.md",
+  "income_name_patterns": [],
+  "ledger_owner_id": 1,
+  "people": {
+    "1": {
+      "name": "Person A",
+      "gross_annual_salary": 100000,
+      "paychecks_per_year": 24,
+      "payroll_contributions": [
+        {
+          "name": "401(k) contribution",
+          "account": "Company 401(k)",
+          "paid_by": "you",
+          "per_paycheck": 300
+        },
+        {
+          "name": "401(k) employer match",
+          "account": "Company 401(k)",
+          "paid_by": "employer",
+          "per_paycheck": 150
+        }
+      ],
+      "income_name_patterns": [
+        "ACME PAYROLL"
+      ]
+    },
+    "2": {
+      "name": "Person B",
+      "gross_annual_salary": null,
+      "paychecks_per_year": 24,
+      "payroll_contributions": [],
+      "income_name_patterns": []
+    }
+  }
+}

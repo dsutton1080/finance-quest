@@ -13,3 +13,7 @@ web/node_modules/
 web/dist/
 *.tsbuildinfo
 *.egg-info/
+
+# personal agent config (copy the *.example files)
+mcp/config.json
+mcp/notes.md
