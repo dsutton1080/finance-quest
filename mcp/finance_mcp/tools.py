@@ -15,7 +15,13 @@ from typing import Any, Literal
 
 from . import data, health
 
-CONFIG_PATH = Path(os.environ.get("FINANCE_MCP_CONFIG", Path(__file__).resolve().parents[1] / "config.json"))
+_MCP_DIR = Path(__file__).resolve().parents[1]
+# Personal config.json is git-ignored; fall back to the committed example so a
+# fresh clone (and the test suite) runs without it.
+_DEFAULT_CONFIG = _MCP_DIR / "config.json"
+if not _DEFAULT_CONFIG.exists():
+    _DEFAULT_CONFIG = _MCP_DIR / "config.example.json"
+CONFIG_PATH = Path(os.environ.get("FINANCE_MCP_CONFIG", _DEFAULT_CONFIG))
 CFG = data.Config.load(CONFIG_PATH)
 
 
